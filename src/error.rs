@@ -297,6 +297,13 @@ impl Error {
             message: message.into(),
         }
     }
+
+    /// Create an I/O error.
+    pub fn io(message: impl Into<String>) -> Self {
+        Error::InvalidArgument {
+            message: message.into(),
+        }
+    }
 }
 
 #[cfg(feature = "image")]

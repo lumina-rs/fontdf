@@ -1,18 +1,18 @@
 //! Font atlas generation example.
 //!
 //! This example shows how to generate an MSDF atlas for ASCII characters
-//! programmatically (without using the CLI).
+//! using the new FontAtlasGenerator API.
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example font_atlas --features "ttf-parser image atlas"
+//! cargo run --example font_atlas --features "ttf-parser image atlas serde"
 //! ```
 
 use std::fs;
 
-use fontdf::atlas::SimpleAtlas;
-use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
-use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::atlas::{Charset, FontAtlasGenerator};
+use fontdf::DistanceFieldFormat;
+use fontdf::ttf_parser_bridge::TtfFontSource;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font
@@ -21,68 +21,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "Font not found. Run: curl -L -o tests/fonts/JetBrainsMono-Regular.ttf https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf")?;
 
     let face = ttf_parser::Face::parse(&font_data, 0)?;
+    let font_source = TtfFontSource::new(&face);
 
-    // Atlas configuration
-    let atlas_size = 512;
-    let glyph_size = 32;
-    let format = DistanceFieldFormat::Msdf;
-    let padding = 2;
+    println!("Generating MSDF atlas for ASCII characters...");
 
-    // Create atlas and generator
-    let mut atlas = SimpleAtlas::new(atlas_size, atlas_size, format.channels(), padding);
-    let generator = MsdfGenerator::new();
+    // Create generator with desired settings
+    let mut atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .with_range(4.0)
+        .with_max_size(512, 512)
+        .with_padding(1)
+        .with_kerning(true)
+        .generate(&font_source, Charset::Ascii)?;
 
-    // Characters to include
-    let chars: Vec<char> = ('!'..='~').collect();
+    // Report results
+    let metadata = atlas.metadata();
+    println!("Generated {} glyphs", metadata.glyphs.len());
+    println!("Atlas pages: {}", atlas.page_count());
+    println!("Kerning pairs: {}", metadata.kerning.len());
 
-    println!("Generating MSDF atlas for {} characters...", chars.len());
+    // Save atlas (creates output/font_atlas.json and output/font_atlas_0.png)
+    fs::create_dir_all("output")?;
+    atlas.save("output/font_atlas")?;
 
-    let mut generated = 0;
-    for c in chars {
-        // Get glyph shape
-        let Some(ttf_shape) = TtfShape::from_char(&face, c) else {
-            continue;
-        };
+    println!("Saved to output/font_atlas.json and output/font_atlas_0.png");
 
-        // Convert to scaled shape
-        let mut shape = ttf_shape.into_shape_scaled(glyph_size as f32);
-
-        // Generate MSDF
-        let config = MsdfConfig::new(glyph_size, glyph_size)
-            .with_range(4.0)
-            .with_format(format);
-
-        let result = generator.generate(&mut shape, &config);
-
-        // Allocate space in atlas
-        let region = match atlas.allocate(glyph_size, glyph_size) {
-            Ok(r) => r,
-            Err(_) => {
-                eprintln!("Atlas full at character '{}'", c);
-                break;
-            }
-        };
-
-        // Insert bitmap data
-        atlas.insert(&region, result.bitmap.data())?;
-        generated += 1;
-    }
-
-    println!("Generated {} glyphs", generated);
-
-    // Save atlas
-    #[cfg(feature = "image")]
-    {
-        use image::{ImageBuffer, Rgb};
-
-        let (width, height) = atlas.size();
-        let img: ImageBuffer<Rgb<u8>, _> =
-            ImageBuffer::from_raw(width, height, atlas.data().to_vec())
-                .ok_or("Failed to create image buffer")?;
-
-        std::fs::create_dir_all("output")?;
-        img.save("output/font_atlas_output.png")?;
-        println!("Saved to output/font_atlas_output.png");
+    // Show a sample glyph
+    if let Some(glyph) = atlas.get_glyph('A' as u32) {
+        println!("\nSample glyph 'A':");
+        println!("  Codepoint: {}", glyph.codepoint);
+        println!("  Advance: {:.3} em", glyph.advance);
+        println!("  Plane bounds: left={:.3}, bottom={:.3}, right={:.3}, top={:.3}",
+            glyph.plane_bounds.left,
+            glyph.plane_bounds.bottom,
+            glyph.plane_bounds.right,
+            glyph.plane_bounds.top);
+        println!("  Atlas bounds: ({:.1}, {:.1}) - ({:.1}, {:.1})",
+            glyph.atlas_bounds.left,
+            glyph.atlas_bounds.bottom,
+            glyph.atlas_bounds.right,
+            glyph.atlas_bounds.top);
     }
 
     Ok(())

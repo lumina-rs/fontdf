@@ -45,7 +45,7 @@
 //! - `swash` - Integration with the swash crate for cosmic-text compatibility
 //! - `ttf-parser` - Lightweight font parsing via ttf-parser
 //! - `image` - PNG export via the image crate
-//! - `atlas` - Simple atlas packing utilities
+//! - `atlas` - Font atlas generation utilities
 //! - `rayon` - Parallel batch generation
 //! - `serde` - JSON serialization for metrics and atlas data
 //! - `cli` - Command-line tool for atlas generation
@@ -57,6 +57,8 @@ pub mod error;
 pub mod math;
 pub mod core;
 pub mod metrics;
+pub mod packing;
+pub mod font;
 
 #[cfg(feature = "swash")]
 pub mod swash_bridge;
@@ -67,8 +69,12 @@ pub mod ttf_parser_bridge;
 #[cfg(feature = "atlas")]
 pub mod atlas;
 
+// Re-export atlas types
 #[cfg(feature = "atlas")]
-pub use atlas::{AtlasData, AtlasDataBuilder, AtlasRegion, AtlasRegionData, GlyphData, SimpleAtlas};
+pub use atlas::{
+    AtlasBounds, AtlasInfo, AtlasMetadata, Charset, FontAtlasGenerator, FontMetricsEm,
+    GeneratedAtlas, KerningPairEm, PackedGlyph, PageInfo,
+};
 
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -78,7 +84,8 @@ pub use crate::error::{Error, Result};
 
 // Re-export core types at crate root
 pub use crate::core::{
-    Bitmap, DistanceFieldFormat, GeneratedBitmap, MsdfConfig, MsdfGenerator,
+    Bitmap, DistanceFieldFormat, GeneratedBitmap, GeneratedGlyph, MsdfConfig, MsdfGenerator,
+    PlaneBounds,
 };
 
 pub use crate::math::{
@@ -90,9 +97,12 @@ pub use crate::metrics::{
     FontMetrics, KerningPair, LineMetrics, ScaledFontMetrics, ScaledLineMetrics,
 };
 
+// Re-export font trait
+pub use font::FontSource;
+
 // Re-export font bridge types
 #[cfg(feature = "swash")]
-pub use swash_bridge::SwashShape;
+pub use swash_bridge::{SwashFontSource, SwashShape};
 
 #[cfg(feature = "ttf-parser")]
-pub use ttf_parser_bridge::{FontFace, TtfShape};
+pub use ttf_parser_bridge::{FontFace, TtfFontSource, TtfShape};

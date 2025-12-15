@@ -535,6 +535,81 @@ impl<'a> FontFace<'a> {
     }
 }
 
+// FontSource implementation for ttf-parser
+
+use crate::font::FontSource;
+use crate::math::Rect;
+
+/// A ttf-parser font wrapped to implement [`FontSource`].
+///
+/// This provides a unified interface for atlas generation that works
+/// with any font parsing backend.
+///
+/// # Example
+///
+/// ```ignore
+/// use fontdf::font::FontSource;
+/// use fontdf::ttf_parser_bridge::TtfFontSource;
+/// use ttf_parser::Face;
+///
+/// let data = std::fs::read("font.ttf")?;
+/// let face = Face::parse(&data, 0)?;
+/// let source = TtfFontSource::new(&face);
+///
+/// let metrics = source.metrics();
+/// let advance = source.advance(source.glyph_id('A').unwrap());
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct TtfFontSource<'a> {
+    face: &'a Face<'a>,
+}
+
+impl<'a> TtfFontSource<'a> {
+    /// Create a new font source from a ttf-parser Face.
+    pub fn new(face: &'a Face<'a>) -> Self {
+        Self { face }
+    }
+
+    /// Get the underlying ttf-parser Face.
+    pub fn face(&self) -> &Face<'a> {
+        self.face
+    }
+}
+
+impl<'a> FontSource for TtfFontSource<'a> {
+    fn metrics(&self) -> FontMetrics {
+        FontFace::new(self.face).metrics()
+    }
+
+    fn units_per_em(&self) -> u16 {
+        self.face.units_per_em()
+    }
+
+    fn glyph_id(&self, c: char) -> Option<u16> {
+        self.face.glyph_index(c).map(|g| g.0)
+    }
+
+    fn advance(&self, glyph_id: u16) -> Option<u16> {
+        self.face.glyph_hor_advance(GlyphId(glyph_id))
+    }
+
+    fn bounds(&self, glyph_id: u16) -> Option<Rect> {
+        let bbox = self.face.glyph_bounding_box(GlyphId(glyph_id))?;
+        Some(Rect::new(
+            Point2::new(bbox.x_min as f32, bbox.y_min as f32),
+            Point2::new(bbox.x_max as f32, bbox.y_max as f32),
+        ))
+    }
+
+    fn outline(&self, glyph_id: u16) -> Option<Shape> {
+        TtfShape::from_glyph(self.face, GlyphId(glyph_id)).map(|s| s.into_shape())
+    }
+
+    fn kerning(&self, left: u16, right: u16) -> Option<i16> {
+        FontFace::new(self.face).kerning(GlyphId(left), GlyphId(right))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // Unit tests for FontFace require font files

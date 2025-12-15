@@ -285,6 +285,127 @@ pub fn extract_ascii_shapes(font: &FontRef, size: f32) -> Vec<(char, GlyphId, Sw
     shapes
 }
 
+// FontSource implementation for swash
+
+use crate::font::FontSource;
+use crate::math::Rect;
+
+/// A swash font wrapped to implement [`FontSource`].
+///
+/// This provides a unified interface for atlas generation that works
+/// with any font parsing backend.
+///
+/// Note: Swash handles kerning through shaping, not direct table access.
+/// The [`kerning`](Self::kerning) method always returns `None`. For kerning
+/// data, use the ttf-parser backend with [`TtfFontSource`](crate::ttf_parser_bridge::TtfFontSource).
+///
+/// # Example
+///
+/// ```ignore
+/// use fontdf::font::FontSource;
+/// use fontdf::swash_bridge::SwashFontSource;
+/// use swash::FontRef;
+///
+/// let data = std::fs::read("font.ttf")?;
+/// let font = FontRef::from_index(&data, 0).unwrap();
+/// let source = SwashFontSource::new(&font);
+///
+/// let metrics = source.metrics();
+/// let advance = source.advance(source.glyph_id('A').unwrap());
+/// ```
+#[derive(Clone, Copy)]
+pub struct SwashFontSource<'a> {
+    font: &'a FontRef<'a>,
+}
+
+impl<'a> SwashFontSource<'a> {
+    /// Create a new font source from a swash FontRef.
+    pub fn new(font: &'a FontRef<'a>) -> Self {
+        Self { font }
+    }
+
+    /// Get the underlying swash FontRef.
+    pub fn font(&self) -> &FontRef<'a> {
+        self.font
+    }
+}
+
+impl<'a> FontSource for SwashFontSource<'a> {
+    fn metrics(&self) -> crate::metrics::FontMetrics {
+        crate::metrics::FontMetrics::from_swash(self.font)
+    }
+
+    fn units_per_em(&self) -> u16 {
+        self.font.metrics(&[]).units_per_em
+    }
+
+    fn glyph_id(&self, c: char) -> Option<u16> {
+        let id = self.font.charmap().map(c);
+        if id == 0 {
+            None
+        } else {
+            Some(id)
+        }
+    }
+
+    fn advance(&self, glyph_id: u16) -> Option<u16> {
+        // swash provides advance in font units when no size is specified
+        let glyph_metrics = self.font.glyph_metrics(&[]);
+        let advance = glyph_metrics.advance_width(glyph_id);
+        // advance_width returns f32, convert to font units
+        Some(advance as u16)
+    }
+
+    fn bounds(&self, glyph_id: u16) -> Option<Rect> {
+        // Get bounds using the scaler at 1:1 scale (font units)
+        let mut context = ScaleContext::new();
+        let mut scaler = context
+            .builder(*self.font)
+            .hint(false)
+            .build();
+
+        let outline = scaler.scale_outline(glyph_id)?;
+        let bounds = outline.bounds();
+
+        if bounds.is_empty() {
+            return None;
+        }
+
+        Some(Rect::new(
+            Point2::new(bounds.min.x, bounds.min.y),
+            Point2::new(bounds.max.x, bounds.max.y),
+        ))
+    }
+
+    fn outline(&self, glyph_id: u16) -> Option<Shape> {
+        // Extract outline at font units scale
+        let mut context = ScaleContext::new();
+        let mut scaler = context
+            .builder(*self.font)
+            .hint(false)
+            .build();
+
+        let outline = scaler.scale_outline(glyph_id)?;
+        let contours = convert_path_to_contours(outline.path());
+
+        if contours.is_empty() {
+            return None;
+        }
+
+        let mut shape = Shape::new();
+        for contour in contours {
+            shape.add_contour(contour);
+        }
+        Some(shape)
+    }
+
+    fn kerning(&self, _left: u16, _right: u16) -> Option<i16> {
+        // Swash handles kerning through shaping, not direct table access
+        // For direct kerning, use the ttf-parser backend
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // Tests would require a font file, which we don't have in the test environment

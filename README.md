@@ -9,10 +9,12 @@ Generate high-quality signed distance fields from TrueType/OpenType fonts for re
 - **Pure Rust** - No C dependencies, no build complexity
 - **Multiple formats** - SDF, MSDF, and MTSDF output
 - **Sharp corners** - MSDF preserves sharp corners through edge coloring
-- **Font metrics** - Extract ascender, descender, line height, underline/strikeout metrics
+- **Variable-size glyphs** - Tight-fitting bitmaps for efficient atlas space
+- **Tight packing** - Skyline and MaxRects algorithms (~85-95% efficiency)
+- **Multi-page atlases** - Automatic page overflow for large character sets (CJK)
+- **Font metrics** - Extract ascender, descender, line height in em units
 - **Kerning support** - Extract kerning pairs from kern and GPOS tables
-- **Structured output** - JSON-serializable atlas data with font metrics and kerning
-- **Font integration** - Optional bridges for `swash` (cosmic-text) and `ttf-parser`
+- **Easy text rendering** - `plane_bounds` and `atlas_bounds` for trivial positioning
 - **CLI tool** - Generate font atlases from the command line
 
 ## Distance Field Formats
@@ -25,15 +27,151 @@ Generate high-quality signed distance fields from TrueType/OpenType fonts for re
 
 ## Quick Start
 
-### Generate MSDF from a font
+### Generate a font atlas (Library)
+
+```rust
+use fontdf::atlas::{FontAtlasGenerator, Charset};
+use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::DistanceFieldFormat;
+
+let font_data = std::fs::read("font.ttf")?;
+let face = ttf_parser::Face::parse(&font_data, 0)?;
+let font_source = TtfFontSource::new(&face);
+
+let mut atlas = FontAtlasGenerator::new()
+    .with_format(DistanceFieldFormat::Msdf)
+    .with_em_size(48.0)           // pixels per em
+    .with_range(4.0)              // SDF range in pixels
+    .with_max_size(2048, 2048)    // max atlas page size
+    .with_kerning(true)
+    .generate(&font_source, Charset::Ascii)?;
+
+// Save creates my-font.json + my-font_0.png, my-font_1.png, ...
+atlas.save("my-font")?;
+```
+
+### Render text using atlas metadata
+
+```rust
+// Load atlas metadata
+let json = std::fs::read_to_string("my-font.json")?;
+let metadata: fontdf::AtlasMetadata = serde_json::from_str(&json)?;
+
+// Layout text
+for glyph in metadata.glyphs.iter().filter(|g| /* your text chars */) {
+    // Position: multiply em-unit bounds by font size
+    let x = pen_x + glyph.plane_bounds.left * font_size;
+    let y = baseline_y + glyph.plane_bounds.bottom * font_size;
+    let w = glyph.plane_bounds.width() * font_size;
+    let h = glyph.plane_bounds.height() * font_size;
+
+    // UV coords from atlas bounds
+    let uv = glyph.atlas_bounds.uv(atlas_width, atlas_height);
+
+    draw_quad(x, y, w, h, uv, glyph.page);
+    pen_x += glyph.advance * font_size;
+}
+```
+
+## CLI Tool
+
+Generate font atlases from the command line:
+
+```bash
+# Install
+cargo install fontdf --features cli
+
+# Basic usage (generates roboto.json + roboto_0.png)
+fontdf --font Roboto.ttf --output roboto
+
+# Full options
+fontdf --font NotoSansCJK.otf \
+    --output noto-cjk \
+    --format mtsdf \
+    --em-size 64 \
+    --range 6 \
+    --packing maxrects \
+    --max-size 4096 \
+    --charset unicode-range:4E00-9FFF \
+    --kerning
+```
+
+### CLI Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--font` | required | Input font file (.ttf or .otf) |
+| `--output` | required | Output base name (creates .json + _N.png) |
+| `--format` | msdf | Distance field format: sdf, msdf, mtsdf |
+| `--em-size` | 48.0 | Pixels per em (glyph size) |
+| `--range` | 4.0 | SDF range in pixels |
+| `--packing` | skyline | Packing algorithm: skyline, maxrects |
+| `--max-size` | 2048 | Maximum atlas page dimension |
+| `--padding` | 1 | Padding between glyphs |
+| `--charset` | ascii | Character set (see below) |
+| `--kerning` | true | Include kerning pairs |
+
+### Charset Options
+
+- `ascii` - Printable ASCII (32-126)
+- `latin1` - ASCII + Latin-1 Supplement (32-255)
+- `"ABC123"` - Custom character string
+- `file:chars.txt` - Load characters from file
+- `unicode-range:4E00-9FFF` - Unicode range (hex)
+- `unicode-range:3040-309F,30A0-30FF` - Multiple ranges
+
+## JSON Output Format
+
+```json
+{
+  "atlas": {
+    "format": "msdf",
+    "sdf_range": 4.0,
+    "em_size": 48.0,
+    "pages": [
+      { "index": 0, "width": 512, "height": 512, "image": "roboto_0.png" }
+    ]
+  },
+  "metrics": {
+    "line_height": 1.174,
+    "ascender": 0.94,
+    "descender": -0.234
+  },
+  "glyphs": [
+    {
+      "codepoint": 65,
+      "advance": 0.679,
+      "plane_bounds": { "left": -0.013, "bottom": -0.030, "right": 0.694, "top": 0.740 },
+      "atlas_bounds": { "left": 0.5, "bottom": 26.5, "right": 34.5, "top": 63.5 }
+    }
+  ],
+  "kerning": [
+    { "first": 65, "second": 86, "advance": -0.05 }
+  ]
+}
+```
+
+### Understanding the Coordinates
+
+- **plane_bounds**: Glyph quad position in em units (multiply by font_size for pixels)
+  - Origin is the pen position on baseline
+  - `left/right` are horizontal offsets from pen
+  - `bottom/top` are vertical offsets from baseline
+- **atlas_bounds**: Pixel coordinates within atlas texture
+  - Use `.uv(atlas_width, atlas_height)` to get normalized UV coords
+- **advance**: Horizontal advance in em units (multiply by font_size)
+- **page**: Which atlas page the glyph is on (0 for single-page atlases)
+
+## Low-Level API
+
+For custom use cases, you can generate individual glyph bitmaps:
 
 ```rust
 use fontdf::{MsdfGenerator, MsdfConfig, DistanceFieldFormat};
 use fontdf::ttf_parser_bridge::TtfShape;
-use ttf_parser::Face;
 
-let font_data = std::fs::read("font.ttf").unwrap();
-let face = Face::parse(&font_data, 0).unwrap();
+let font_data = std::fs::read("font.ttf")?;
+let face = ttf_parser::Face::parse(&font_data, 0)?;
 
 // Extract glyph shape
 let shape = TtfShape::from_char(&face, 'A').unwrap();
@@ -45,186 +183,8 @@ let config = MsdfConfig::new(48, 48)
     .with_range(4.0)
     .with_format(DistanceFieldFormat::Msdf);
 
-let bitmap = generator.generate(&mut shape, &config);
-let pixels: &[u8] = bitmap.data();
-```
-
-### Extract font metrics and kerning
-
-```rust
-use fontdf::{FontFace, FontMetrics};
-use ttf_parser::Face;
-
-let font_data = std::fs::read("font.ttf").unwrap();
-let face = Face::parse(&font_data, 0).unwrap();
-let font_face = FontFace::new(&face);
-
-// Get font-level metrics
-let metrics = font_face.metrics();
-println!("Ascender: {}", metrics.ascender);
-println!("Descender: {}", metrics.descender);
-println!("Line height: {}", metrics.line_height());
-
-// Scale to pixel size
-let scaled = metrics.scaled(48.0);
-println!("Line height at 48px: {}", scaled.line_height);
-
-// Get kerning for a character pair
-if let Some(kern) = font_face.kerning_for_chars('A', 'V') {
-    println!("AV kerning: {}", kern);
-}
-
-// Extract all kerning pairs for a glyph set
-let glyph_ids: Vec<_> = "AVWT".chars()
-    .filter_map(|c| face.glyph_index(c))
-    .collect();
-let kerning_pairs = font_face.kerning_pairs_for(&glyph_ids);
-```
-
-### Build structured atlas data
-
-```rust
-use fontdf::{AtlasDataBuilder, GlyphData, FontFace};
-
-let font_face = FontFace::new(&face);
-let metrics = font_face.metrics();
-
-let atlas_data = AtlasDataBuilder::new(512, 512, 48, 4.0, "msdf")
-    .font_metrics(metrics)
-    .add_glyphs(glyphs)
-    .kerning(kerning_pairs)
-    .build();
-
-// Serialize to JSON
-let json = atlas_data.to_json_pretty()?;
-```
-
-## CLI Tool
-
-Generate font atlases from the command line:
-
-```bash
-# Install
-cargo install fontdf --features cli
-
-# Generate MSDF atlas with metadata
-fontdf --font Roboto.ttf --output roboto.png --metadata roboto.json
-
-# Include kerning data
-fontdf --font Roboto.ttf --output roboto.png --metadata roboto.json --include-kerning
-
-# Custom options
-fontdf --font Roboto.ttf \
-    --output roboto.png \
-    --metadata roboto.json \
-    --format msdf \
-    --size 64 \
-    --width 1024 \
-    --height 1024 \
-    --charset ascii \
-    --include-kerning
-```
-
-### JSON Output Format
-
-```json
-{
-  "width": 512,
-  "height": 512,
-  "glyph_size": 48,
-  "range": 4.0,
-  "format": "msdf",
-  "font_metrics": {
-    "units_per_em": 1000,
-    "ascender": 1000,
-    "descender": -326,
-    "line_gap": 0,
-    "cap_height": 660,
-    "x_height": 486,
-    "underline": { "position": -50, "thickness": 50 },
-    "strikeout": { "position": 291, "thickness": 50 }
-  },
-  "glyphs": [
-    {
-      "codepoint": 65,
-      "character": "A",
-      "glyph_id": 2,
-      "region": { "x": 2, "y": 2, "width": 48, "height": 48, "uv": [0.004, 0.004, 0.098, 0.098] },
-      "advance": 26.112,
-      "bearing_x": 0.144,
-      "bearing_y": 31.488
-    }
-  ],
-  "kerning": [
-    { "left": 2, "right": 23, "value": -14 }
-  ]
-}
-```
-
-## With cosmic-text / swash
-
-```rust
-use fontdf::{MsdfGenerator, MsdfConfig, FontMetrics};
-use fontdf::swash_bridge::SwashShape;
-use swash::FontRef;
-
-let font_data = std::fs::read("font.ttf").unwrap();
-let font = FontRef::from_index(&font_data, 0).unwrap();
-
-// Extract font metrics
-let metrics = FontMetrics::from_swash(&font);
-
-// Extract glyph by character
-let shape = SwashShape::from_char(&font, 'A', 48.0).unwrap();
-let mut shape = shape.into_shape();
-
-let generator = MsdfGenerator::new();
-let config = MsdfConfig::new(48, 48);
-let bitmap = generator.generate(&mut shape, &config);
-```
-
-## Building Shapes Manually
-
-```rust
-use fontdf::{Shape, Contour, Point2, MsdfGenerator, MsdfConfig};
-
-// Create a triangle
-let mut contour = Contour::new();
-contour.add_line(Point2::new(0.0, 0.0), Point2::new(100.0, 0.0));
-contour.add_line(Point2::new(100.0, 0.0), Point2::new(50.0, 86.6));
-contour.add_line(Point2::new(50.0, 86.6), Point2::new(0.0, 0.0));
-
-let mut shape = Shape::new();
-shape.add_contour(contour);
-
-let generator = MsdfGenerator::new();
-let config = MsdfConfig::new(64, 64);
-let bitmap = generator.generate(&mut shape, &config);
-```
-
-## Feature Flags
-
-```toml
-[dependencies]
-fontdf = "0.1"
-
-# With ttf-parser (lightweight font parsing + metrics/kerning)
-fontdf = { version = "0.1", features = ["ttf-parser"] }
-
-# With swash (for cosmic-text users)
-fontdf = { version = "0.1", features = ["swash"] }
-
-# With PNG export
-fontdf = { version = "0.1", features = ["image"] }
-
-# With JSON serialization
-fontdf = { version = "0.1", features = ["serde"] }
-
-# CLI tool (includes all necessary features)
-fontdf = { version = "0.1", features = ["cli"] }
-
-# All features
-fontdf = { version = "0.1", features = ["swash", "ttf-parser", "image", "serde", "atlas"] }
+let result = generator.generate(&mut shape, &config);
+let pixels: &[u8] = result.bitmap.data();
 ```
 
 ## MSDF Shader
@@ -242,6 +202,7 @@ fn fs_main(in: VertexInput) -> @location(0) vec4<f32> {
     let sd = median(msdf.r, msdf.g, msdf.b);
 
     // Screen-space anti-aliasing
+    let screen_px_range = sdf_range * (font_size / em_size);
     let screen_px_distance = screen_px_range * (sd - 0.5);
     let alpha = clamp(screen_px_distance + 0.5, 0.0, 1.0);
 
@@ -249,11 +210,47 @@ fn fs_main(in: VertexInput) -> @location(0) vec4<f32> {
 }
 ```
 
-## Performance
+## Feature Flags
 
-- Single-threaded generation is fast enough for runtime use
-- For batch generation, use the `rayon` feature for parallel processing
-- Pre-generate atlases for production using the CLI tool
+```toml
+[dependencies]
+fontdf = "0.1"
+
+# With ttf-parser (lightweight font parsing)
+fontdf = { version = "0.1", features = ["ttf-parser"] }
+
+# With swash (for cosmic-text users)
+fontdf = { version = "0.1", features = ["swash"] }
+
+# With PNG export
+fontdf = { version = "0.1", features = ["image"] }
+
+# With JSON serialization
+fontdf = { version = "0.1", features = ["serde"] }
+
+# Full atlas generation
+fontdf = { version = "0.1", features = ["atlas", "ttf-parser", "image", "serde"] }
+
+# CLI tool
+fontdf = { version = "0.1", features = ["cli"] }
+```
+
+## Examples
+
+See the `examples/` directory:
+
+- `font_atlas.rs` - Basic atlas generation
+- `text_rendering.rs` - Complete text rendering workflow
+- `multi_page_atlas.rs` - Large character sets with multiple pages
+- `basic_sdf.rs` - Single glyph SDF generation
+- `custom_shape.rs` - Generate SDF from custom vector shapes
+- `cjk_support.rs` - CJK character support
+
+Run examples with:
+
+```bash
+cargo run --example font_atlas --features "ttf-parser image atlas serde"
+```
 
 ## License
 

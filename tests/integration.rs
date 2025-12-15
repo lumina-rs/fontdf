@@ -10,10 +10,11 @@
 
 #![cfg(all(feature = "ttf-parser", feature = "atlas"))]
 
-use fontdf::atlas::{AtlasDataBuilder, GlyphData, SimpleAtlas};
+use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::core::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
 use fontdf::metrics::FontMetrics;
-use fontdf::ttf_parser_bridge::{FontFace, TtfShape};
+use fontdf::packing::Packing;
+use fontdf::ttf_parser_bridge::{FontFace, TtfFontSource, TtfShape};
 use ttf_parser::{Face, GlyphId};
 
 const JETBRAINS_MONO: &[u8] = include_bytes!("fonts/JetBrainsMono-Regular.ttf");
@@ -168,178 +169,177 @@ fn test_msdf_generation() {
 }
 
 #[test]
-fn test_atlas_builder() {
+fn test_font_atlas_generator_basic() {
     let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
-    let font_face = FontFace::new(&face);
-    let font_metrics = font_face.metrics();
+    let font_source = TtfFontSource::new(&face);
 
-    let glyph_data = GlyphData {
-        codepoint: 'A' as u32,
-        character: "A".to_string(),
-        glyph_id: face.glyph_index('A').unwrap().0,
-        region: None,
-        advance: 28.8,
-        bearing_x: 2.4,
-        bearing_y: 35.04,
-    };
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .with_range(4.0)
+        .with_max_size(512, 512)
+        .with_kerning(false)
+        .generate(&font_source, Charset::Custom(vec!['A', 'B', 'C']))
+        .expect("atlas generation should succeed");
 
-    let atlas_data = AtlasDataBuilder::new(512, 512, 48, 4.0, "msdf")
-        .font_metrics(font_metrics)
-        .add_glyph(glyph_data)
-        .build();
+    let metadata = atlas.metadata();
 
-    assert_eq!(atlas_data.width, 512);
-    assert_eq!(atlas_data.height, 512);
-    assert_eq!(atlas_data.glyph_size, 48);
-    assert_eq!(atlas_data.format, "msdf");
-    assert_eq!(atlas_data.glyphs.len(), 1);
-    assert!(atlas_data.kerning.is_empty());
+    // Should have 3 glyphs
+    assert_eq!(metadata.glyphs.len(), 3, "Should have 3 glyphs");
+
+    // Verify metadata structure
+    assert_eq!(metadata.atlas.format, "msdf");
+    assert!((metadata.atlas.em_size - 48.0).abs() < 0.001);
+    assert!((metadata.atlas.sdf_range - 4.0).abs() < 0.001);
+
+    // Should have at least one page
+    assert!(!metadata.atlas.pages.is_empty());
+
+    // Check glyph data
+    let glyph_a = metadata.glyphs.iter().find(|g| g.codepoint == 'A' as u32);
+    assert!(glyph_a.is_some(), "Glyph A should be present");
+    let glyph_a = glyph_a.unwrap();
+    assert!(glyph_a.advance > 0.0, "Advance should be positive");
 }
 
 #[test]
-fn test_atlas_builder_with_kerning() {
+fn test_font_atlas_generator_with_kerning() {
     let face = Face::parse(SOURCE_SANS, 0).expect("failed to parse Source Sans");
-    let font_face = FontFace::new(&face);
-    let font_metrics = font_face.metrics();
+    let font_source = TtfFontSource::new(&face);
 
-    // Get glyph IDs for A and V
-    let glyph_ids: Vec<GlyphId> = "AV".chars()
-        .filter_map(|c| face.glyph_index(c))
-        .collect();
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .with_kerning(true)
+        .generate(&font_source, Charset::Custom(vec!['A', 'V', 'T', 'o']))
+        .expect("atlas generation should succeed");
 
-    let kerning_pairs = font_face.kerning_pairs_for(&glyph_ids);
+    let metadata = atlas.metadata();
 
-    let atlas_data = AtlasDataBuilder::new(512, 512, 48, 4.0, "msdf")
-        .font_metrics(font_metrics)
-        .kerning(kerning_pairs)
-        .build();
+    // Source Sans should have kerning pairs for these characters
+    assert!(!metadata.kerning.is_empty(), "Should have kerning pairs");
 
-    // Source Sans should have AV kerning
-    assert!(!atlas_data.kerning.is_empty(), "Should have kerning pairs");
+    // Verify kerning data structure
+    for pair in &metadata.kerning {
+        assert!(pair.advance != 0.0, "Kerning advance should be non-zero");
+    }
+}
+
+#[test]
+fn test_font_atlas_generator_ascii() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(32.0)
+        .with_max_size(512, 512)
+        .generate(&font_source, Charset::Ascii)
+        .expect("atlas generation should succeed");
+
+    let metadata = atlas.metadata();
+
+    // ASCII charset should produce 95 glyphs (space through ~)
+    // But some may be missing if font doesn't support them
+    assert!(metadata.glyphs.len() >= 90, "Should have most ASCII glyphs");
+
+    // Verify space glyph exists but has zero-size bounds
+    let space = metadata.glyphs.iter().find(|g| g.codepoint == ' ' as u32);
+    assert!(space.is_some(), "Space glyph should be present");
+    let space = space.unwrap();
+    assert!(space.advance > 0.0, "Space should have advance");
+}
+
+#[test]
+fn test_font_atlas_generator_maxrects() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(32.0)
+        .with_packing(Packing::MaxRects)
+        .with_max_size(256, 256)
+        .generate(&font_source, Charset::Custom("ABCDEF".chars().collect()))
+        .expect("atlas generation with MaxRects should succeed");
+
+    let metadata = atlas.metadata();
+    assert_eq!(metadata.glyphs.len(), 6);
+}
+
+#[test]
+fn test_font_atlas_multi_page() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    // Use very small page size to force multiple pages
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .with_max_size(128, 128)  // Very small to force overflow
+        .with_padding(1)
+        .generate(&font_source, Charset::Ascii)
+        .expect("multi-page atlas generation should succeed");
+
+    // Should have multiple pages
+    assert!(atlas.page_count() > 1, "Should use multiple pages with small page size");
+
+    // All glyphs should have valid page indices
+    let metadata = atlas.metadata();
+    for glyph in &metadata.glyphs {
+        assert!(glyph.page < atlas.page_count() as u32, "Page index should be valid");
+    }
 }
 
 #[cfg(feature = "serde")]
 #[test]
-fn test_atlas_data_json_roundtrip() {
+fn test_atlas_metadata_json_roundtrip() {
     let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
-    let font_face = FontFace::new(&face);
-    let font_metrics = font_face.metrics();
+    let font_source = TtfFontSource::new(&face);
 
-    let glyph_data = GlyphData {
-        codepoint: 'A' as u32,
-        character: "A".to_string(),
-        glyph_id: face.glyph_index('A').unwrap().0,
-        region: Some(fontdf::atlas::AtlasRegionData {
-            x: 2,
-            y: 2,
-            width: 48,
-            height: 48,
-            uv: [0.004, 0.004, 0.098, 0.098],
-        }),
-        advance: 28.8,
-        bearing_x: 2.4,
-        bearing_y: 35.04,
-    };
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .generate(&font_source, Charset::Custom(vec!['A', 'B', 'C']))
+        .expect("atlas generation should succeed");
 
-    let atlas_data = AtlasDataBuilder::new(512, 512, 48, 4.0, "msdf")
-        .font_metrics(font_metrics)
-        .add_glyph(glyph_data)
-        .build();
+    let metadata = atlas.metadata();
 
     // Serialize to JSON
-    let json = atlas_data.to_json_pretty().expect("serialization failed");
+    let json = metadata.to_json_pretty().expect("serialization failed");
 
     // Deserialize back
-    let parsed: fontdf::atlas::AtlasData =
+    let parsed: fontdf::atlas::AtlasMetadata =
         serde_json::from_str(&json).expect("deserialization failed");
 
-    assert_eq!(atlas_data.width, parsed.width);
-    assert_eq!(atlas_data.height, parsed.height);
-    assert_eq!(atlas_data.glyphs.len(), parsed.glyphs.len());
-    assert_eq!(atlas_data.font_metrics, parsed.font_metrics);
+    assert_eq!(metadata.atlas.format, parsed.atlas.format);
+    assert_eq!(metadata.glyphs.len(), parsed.glyphs.len());
+    assert_eq!(metadata.metrics.ascender, parsed.metrics.ascender);
 }
 
 #[cfg(feature = "serde")]
 #[test]
-fn test_kerning_pairs_json_format() {
+fn test_atlas_metadata_json_contains_kerning() {
     let face = Face::parse(SOURCE_SANS, 0).expect("failed to parse Source Sans");
-    let font_face = FontFace::new(&face);
-    let font_metrics = font_face.metrics();
+    let font_source = TtfFontSource::new(&face);
 
-    let glyph_ids: Vec<GlyphId> = "AV".chars()
-        .filter_map(|c| face.glyph_index(c))
-        .collect();
-    let kerning_pairs = font_face.kerning_pairs_for(&glyph_ids);
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_kerning(true)
+        .generate(&font_source, Charset::Custom(vec!['A', 'V', 'W', 'T']))
+        .expect("atlas generation should succeed");
 
-    let atlas_data = AtlasDataBuilder::new(512, 512, 48, 4.0, "msdf")
-        .font_metrics(font_metrics)
-        .kerning(kerning_pairs.clone())
-        .build();
-
-    let json = atlas_data.to_json_pretty().expect("serialization failed");
+    let metadata = atlas.metadata();
+    let json = metadata.to_json_pretty().expect("serialization failed");
 
     // JSON should contain kerning array
     assert!(json.contains("\"kerning\""), "JSON should contain kerning key");
 
     // Deserialize and verify
-    let parsed: fontdf::atlas::AtlasData =
+    let parsed: fontdf::atlas::AtlasMetadata =
         serde_json::from_str(&json).expect("deserialization failed");
 
-    assert_eq!(kerning_pairs.len(), parsed.kerning.len());
-}
-
-#[test]
-fn test_full_atlas_generation_pipeline() {
-    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
-    let font_face = FontFace::new(&face);
-    let font_metrics = font_face.metrics();
-
-    let generator = MsdfGenerator::new();
-    let mut atlas = SimpleAtlas::new(256, 256, 3, 2);
-    let mut glyphs = Vec::new();
-
-    let scale = 48.0 / face.units_per_em() as f32;
-
-    for c in "ABC".chars() {
-        let glyph_id = face.glyph_index(c).expect("glyph should exist");
-        let ttf_shape = TtfShape::from_glyph(&face, glyph_id).expect("shape should exist");
-
-        let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0);
-        let bearing_x = face.glyph_hor_side_bearing(glyph_id).unwrap_or(0);
-        let bbox = face.glyph_bounding_box(glyph_id);
-
-        let mut shape = ttf_shape.into_shape_scaled(48.0);
-        let config = MsdfConfig::new(48, 48)
-            .with_range(4.0)
-            .with_format(DistanceFieldFormat::Msdf);
-
-        let result = generator.generate(&mut shape, &config);
-        let region = atlas.allocate(48, 48).expect("atlas should have space");
-        atlas.insert(&region, result.bitmap.data()).expect("insert should work");
-
-        glyphs.push(GlyphData {
-            codepoint: c as u32,
-            character: c.to_string(),
-            glyph_id: glyph_id.0,
-            region: Some(region.to_data(256, 256)),
-            advance: advance as f32 * scale,
-            bearing_x: bearing_x as f32 * scale,
-            bearing_y: bbox.map(|b| b.y_max as f32 * scale).unwrap_or(0.0),
-        });
-    }
-
-    let atlas_data = AtlasDataBuilder::new(256, 256, 48, 4.0, "msdf")
-        .font_metrics(font_metrics)
-        .add_glyphs(glyphs)
-        .build();
-
-    assert_eq!(atlas_data.glyphs.len(), 3);
-    assert_eq!(atlas_data.font_metrics.units_per_em, 1000);
-
-    // Verify each glyph has a region
-    for glyph in &atlas_data.glyphs {
-        assert!(glyph.region.is_some(), "Each glyph should have a region");
-    }
+    assert_eq!(metadata.kerning.len(), parsed.kerning.len());
 }
 
 #[cfg(feature = "swash")]
@@ -377,4 +377,51 @@ fn test_cff_font_support() {
     // Should be able to extract glyph shapes
     let shape = TtfShape::from_char(&face, 'A').expect("should extract glyph from CFF font");
     assert!(!shape.contours().is_empty());
+}
+
+#[test]
+fn test_plane_bounds_values() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .generate(&font_source, Charset::Custom(vec!['A']))
+        .expect("atlas generation should succeed");
+
+    let metadata = atlas.metadata();
+    let glyph = metadata.glyphs.iter().find(|g| g.codepoint == 'A' as u32).unwrap();
+
+    // Plane bounds should be in em units (roughly 0-1 range for most glyphs)
+    let pb = &glyph.plane_bounds;
+    assert!(pb.width() > 0.0, "Width should be positive");
+    assert!(pb.height() > 0.0, "Height should be positive");
+    assert!(pb.width() < 2.0, "Width should be reasonable in em units");
+    assert!(pb.height() < 2.0, "Height should be reasonable in em units");
+}
+
+#[test]
+fn test_atlas_bounds_values() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .with_max_size(512, 512)
+        .generate(&font_source, Charset::Custom(vec!['A']))
+        .expect("atlas generation should succeed");
+
+    let metadata = atlas.metadata();
+    let glyph = metadata.glyphs.iter().find(|g| g.codepoint == 'A' as u32).unwrap();
+
+    // Atlas bounds should be in pixels
+    let ab = &glyph.atlas_bounds;
+    assert!(ab.left >= 0.0, "Left should be non-negative");
+    assert!(ab.bottom >= 0.0, "Bottom should be non-negative");
+    assert!(ab.right > ab.left, "Right should be > left");
+    assert!(ab.top > ab.bottom, "Top should be > bottom");
+    assert!(ab.right <= 512.0, "Right should fit in atlas");
+    assert!(ab.top <= 512.0, "Top should fit in atlas");
 }

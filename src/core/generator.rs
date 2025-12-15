@@ -21,9 +21,17 @@
 //! to determine where the shape's origin (0, 0) maps to within the output bitmap.
 //! This is essential for text rendering, where glyphs must be positioned relative
 //! to the typographic baseline.
+//!
+//! # Variable-Size Glyph Generation
+//!
+//! The [`MsdfGenerator::generate_glyph`] method produces tight-fitting bitmaps sized
+//! to the glyph content plus SDF range padding. This is ideal for atlas packing where
+//! each glyph should occupy minimal space. The returned [`GeneratedGlyph`] includes
+//! [`PlaneBounds`] which provide typographic positioning in em units for easy text
+//! rendering at any font size.
 
 use crate::error::Result;
-use crate::math::{Point2, Shape};
+use crate::math::{Point2, Rect, Shape};
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::edge_coloring::{color_edges, color_edges_optimized};
@@ -80,6 +88,102 @@ pub struct GeneratedBitmap {
     /// let baseline_in_bitmap = (bitmap.height() as f32) - translate_y;
     /// ```
     pub translate_y: f32,
+}
+
+/// Glyph quad bounds relative to typographic origin, in em units (0-1 = 1em).
+///
+/// To render at a specific font size, multiply all values by `font_size`.
+/// The origin (0, 0) represents the pen position on the baseline.
+///
+/// # Example
+///
+/// ```ignore
+/// let x = pen_x + plane_bounds.left * font_size;
+/// let y = baseline_y + plane_bounds.bottom * font_size;
+/// let w = plane_bounds.width() * font_size;
+/// let h = plane_bounds.height() * font_size;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PlaneBounds {
+    /// Left edge relative to pen position (negative = extends left of pen)
+    pub left: f32,
+    /// Bottom edge relative to baseline (negative = descender)
+    pub bottom: f32,
+    /// Right edge relative to pen position
+    pub right: f32,
+    /// Top edge relative to baseline (positive = ascender)
+    pub top: f32,
+}
+
+impl PlaneBounds {
+    /// Create new plane bounds.
+    #[inline]
+    pub const fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
+        Self { left, bottom, right, top }
+    }
+
+    /// Create plane bounds from a Rect (in em units).
+    #[inline]
+    pub fn from_rect(rect: Rect) -> Self {
+        Self {
+            left: rect.min.x,
+            bottom: rect.min.y,
+            right: rect.max.x,
+            top: rect.max.y,
+        }
+    }
+
+    /// Width of the glyph quad in em units.
+    #[inline]
+    pub fn width(&self) -> f32 {
+        self.right - self.left
+    }
+
+    /// Height of the glyph quad in em units.
+    #[inline]
+    pub fn height(&self) -> f32 {
+        self.top - self.bottom
+    }
+
+    /// Check if bounds are empty (zero or negative area).
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.left >= self.right || self.bottom >= self.top
+    }
+}
+
+impl Default for PlaneBounds {
+    fn default() -> Self {
+        Self {
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+            top: 0.0,
+        }
+    }
+}
+
+/// Result of generating a glyph with tight bounds.
+///
+/// Unlike [`GeneratedBitmap`], this struct is designed for atlas packing workflows
+/// where each glyph bitmap is sized to fit its content with minimal padding.
+///
+/// The [`plane_bounds`](Self::plane_bounds) field provides positioning information
+/// in em units, making it trivial to render text at any font size.
+#[derive(Debug, Clone)]
+pub struct GeneratedGlyph {
+    /// The distance field bitmap (sized to content + padding).
+    pub bitmap: Bitmap,
+
+    /// Glyph bounds in em units relative to typographic origin (pen position on baseline).
+    ///
+    /// To position the glyph at render time:
+    /// ```ignore
+    /// let x = pen_x + plane_bounds.left * font_size;
+    /// let y = baseline_y + plane_bounds.bottom * font_size;
+    /// ```
+    pub plane_bounds: PlaneBounds,
 }
 
 /// The MSDF generator.
@@ -160,6 +264,263 @@ impl MsdfGenerator {
         config.validate()?;
         shape.validate()?;
         Ok(self.generate(shape, config))
+    }
+
+    /// Generate a glyph bitmap sized to fit its content.
+    ///
+    /// Unlike [`generate()`](Self::generate) which uses fixed dimensions, this sizes the
+    /// output bitmap to exactly fit the glyph shape plus SDF range padding. This is
+    /// ideal for atlas packing where each glyph should occupy minimal space.
+    ///
+    /// # Arguments
+    ///
+    /// * `shape` - The glyph shape (will be modified for edge coloring)
+    /// * `glyph_bounds` - Glyph bounds in em units (from font metrics)
+    /// * `em_size` - Pixels per em (e.g., 48.0)
+    /// * `range` - SDF range in pixels
+    /// * `format` - Output format (SDF/MSDF/MTSDF)
+    ///
+    /// # Returns
+    ///
+    /// A [`GeneratedGlyph`] containing the tight-fitting bitmap and plane bounds
+    /// in em units for text rendering.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// use fontdf::{MsdfGenerator, DistanceFieldFormat, Rect, Point2};
+    ///
+    /// let generator = MsdfGenerator::new();
+    /// let mut shape = /* shape from font */;
+    /// let glyph_bounds = Rect::new(
+    ///     Point2::new(-0.01, -0.25),  // em units
+    ///     Point2::new(0.5, 0.75),
+    /// );
+    ///
+    /// let result = generator.generate_glyph(
+    ///     &mut shape,
+    ///     glyph_bounds,
+    ///     48.0,                        // 48 pixels per em
+    ///     4.0,                         // 4 pixel SDF range
+    ///     DistanceFieldFormat::Mtsdf,
+    /// );
+    ///
+    /// // plane_bounds are in em units, ready for text rendering
+    /// let x = pen_x + result.plane_bounds.left * font_size;
+    /// let y = baseline_y + result.plane_bounds.bottom * font_size;
+    /// ```
+    pub fn generate_glyph(
+        &self,
+        shape: &mut Shape,
+        glyph_bounds: Rect,
+        em_size: f32,
+        range: f32,
+        format: DistanceFieldFormat,
+    ) -> GeneratedGlyph {
+        // Handle empty shapes (e.g., space character)
+        if glyph_bounds.is_empty() || shape.contours.is_empty() {
+            return GeneratedGlyph {
+                bitmap: Bitmap::new(0, 0, format),
+                plane_bounds: PlaneBounds::default(),
+            };
+        }
+
+        // Convert glyph bounds from em units to pixels
+        let pixel_bounds = Rect::new(
+            Point2::new(glyph_bounds.min.x * em_size, glyph_bounds.min.y * em_size),
+            Point2::new(glyph_bounds.max.x * em_size, glyph_bounds.max.y * em_size),
+        );
+
+        // Add SDF range padding to get the bitmap size
+        let padded_bounds = pixel_bounds.expand(range);
+
+        // Compute bitmap dimensions (round up to ensure coverage)
+        let width = (padded_bounds.width().ceil() as u32).max(1);
+        let height = (padded_bounds.height().ceil() as u32).max(1);
+
+        // The plane bounds are the glyph bounds expanded by range (in em units)
+        // This represents the actual quad that should be drawn
+        let range_em = range / em_size;
+        let plane_bounds = PlaneBounds::new(
+            glyph_bounds.min.x - range_em,
+            glyph_bounds.min.y - range_em,
+            glyph_bounds.max.x + range_em,
+            glyph_bounds.max.y + range_em,
+        );
+
+        // Step 0: Pre-compute and cache winding for all contours
+        for contour in &mut shape.contours {
+            contour.winding();
+        }
+
+        // Step 1: Apply edge coloring if needed
+        if format != DistanceFieldFormat::Sdf {
+            color_edges(shape, std::f32::consts::PI * 3.0 / 180.0); // 3 degrees
+        }
+
+        // Step 2: Create output bitmap
+        let mut bitmap = Bitmap::new(width, height, format);
+
+        // Step 3: Generate distance field
+        // The transform maps bitmap pixels to shape coordinates (em units * em_size = pixels)
+        // We position so that shape origin (0,0) corresponds to a specific bitmap location
+        //
+        // translate_x: where x=0 in shape coordinates maps to in bitmap pixels
+        // translate_y: where y=0 in shape coordinates maps to in bitmap pixels
+        //
+        // Since padded_bounds.min represents the left/bottom of the bitmap in pixel coords,
+        // shape x=0 maps to bitmap x = -padded_bounds.min.x = range - glyph_bounds.min.x * em_size
+        let translate_x = -padded_bounds.min.x;
+        let translate_y = -padded_bounds.min.y;
+
+        // Scale is 1.0 because shape is already in pixel units (em_size applied to bounds)
+        // But the actual shape is still in em units, so we need em_size as scale
+        let scale = em_size;
+        let inv_scale = 1.0 / scale;
+
+        match format {
+            DistanceFieldFormat::Sdf => {
+                self.generate_glyph_sdf(shape, &mut bitmap, range, scale, inv_scale, translate_x, translate_y);
+            }
+            DistanceFieldFormat::Msdf => {
+                self.generate_glyph_msdf(shape, &mut bitmap, range, scale, inv_scale, translate_x, translate_y);
+            }
+            DistanceFieldFormat::Mtsdf => {
+                self.generate_glyph_mtsdf(shape, &mut bitmap, range, scale, inv_scale, translate_x, translate_y);
+            }
+        }
+
+        GeneratedGlyph {
+            bitmap,
+            plane_bounds,
+        }
+    }
+
+    /// Generate SDF for a variable-size glyph bitmap.
+    fn generate_glyph_sdf(
+        &self,
+        shape: &Shape,
+        bitmap: &mut Bitmap,
+        range: f32,
+        scale: f32,
+        inv_scale: f32,
+        translate_x: f32,
+        translate_y: f32,
+    ) {
+        let height = bitmap.height();
+        let width = bitmap.width();
+
+        for y in 0..height {
+            for x in 0..width {
+                // Convert bitmap pixel to shape coordinates
+                // Y is flipped for image coordinate system
+                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
+                let flipped_y = height - 1 - y;
+                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
+                let point = Point2::new(px, py);
+
+                // Compute minimum unsigned distance to any edge
+                let mut min_abs_dist = f32::INFINITY;
+                for contour in &shape.contours {
+                    let dist = contour.signed_distance(point);
+                    let abs_dist = dist.distance.abs();
+                    if abs_dist < min_abs_dist {
+                        min_abs_dist = abs_dist;
+                    }
+                }
+
+                // Determine sign using point-in-polygon test
+                let inside = shape.contains_point(point);
+                let sign = if inside { 1.0 } else { -1.0 };
+
+                // Scale distance to pixel units and encode
+                let pixel_dist = sign * min_abs_dist * scale;
+                let encoded = Bitmap::encode_distance(pixel_dist, range);
+                bitmap.set_channel(x, y, 0, encoded);
+            }
+        }
+    }
+
+    /// Generate MSDF for a variable-size glyph bitmap.
+    fn generate_glyph_msdf(
+        &self,
+        shape: &Shape,
+        bitmap: &mut Bitmap,
+        range: f32,
+        scale: f32,
+        inv_scale: f32,
+        translate_x: f32,
+        translate_y: f32,
+    ) {
+        let height = bitmap.height();
+        let width = bitmap.width();
+
+        for y in 0..height {
+            for x in 0..width {
+                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
+                let flipped_y = height - 1 - y;
+                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
+                let point = Point2::new(px, py);
+
+                let (r, g, b) = self.compute_channel_distances(shape, point);
+
+                let r_encoded = Bitmap::encode_distance(r * scale, range);
+                let g_encoded = Bitmap::encode_distance(g * scale, range);
+                let b_encoded = Bitmap::encode_distance(b * scale, range);
+
+                bitmap.set_channel(x, y, 0, r_encoded);
+                bitmap.set_channel(x, y, 1, g_encoded);
+                bitmap.set_channel(x, y, 2, b_encoded);
+            }
+        }
+    }
+
+    /// Generate MTSDF for a variable-size glyph bitmap.
+    fn generate_glyph_mtsdf(
+        &self,
+        shape: &Shape,
+        bitmap: &mut Bitmap,
+        range: f32,
+        scale: f32,
+        inv_scale: f32,
+        translate_x: f32,
+        translate_y: f32,
+    ) {
+        let height = bitmap.height();
+        let width = bitmap.width();
+
+        for y in 0..height {
+            for x in 0..width {
+                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
+                let flipped_y = height - 1 - y;
+                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
+                let point = Point2::new(px, py);
+
+                let (r, g, b) = self.compute_channel_distances(shape, point);
+
+                // Compute true SDF for alpha channel
+                let mut min_abs_dist = f32::INFINITY;
+                for contour in &shape.contours {
+                    let dist = contour.signed_distance(point);
+                    let abs_dist = dist.distance.abs();
+                    if abs_dist < min_abs_dist {
+                        min_abs_dist = abs_dist;
+                    }
+                }
+                let inside = shape.contains_point(point);
+                let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
+
+                let r_encoded = Bitmap::encode_distance(r * scale, range);
+                let g_encoded = Bitmap::encode_distance(g * scale, range);
+                let b_encoded = Bitmap::encode_distance(b * scale, range);
+                let a_encoded = Bitmap::encode_distance(true_sdf * scale, range);
+
+                bitmap.set_channel(x, y, 0, r_encoded);
+                bitmap.set_channel(x, y, 1, g_encoded);
+                bitmap.set_channel(x, y, 2, b_encoded);
+                bitmap.set_channel(x, y, 3, a_encoded);
+            }
+        }
     }
 
     /// Generate a simple SDF (single channel).
@@ -467,5 +828,210 @@ mod tests {
     fn test_median_u8() {
         assert_eq!(median_u8(100, 150, 200), 150);
         assert_eq!(median_u8(200, 100, 150), 150);
+    }
+
+    #[test]
+    fn test_plane_bounds_basic() {
+        let bounds = PlaneBounds::new(-0.1, -0.2, 0.5, 0.8);
+        assert!((bounds.width() - 0.6).abs() < 1e-6);
+        assert!((bounds.height() - 1.0).abs() < 1e-6);
+        assert!(!bounds.is_empty());
+    }
+
+    #[test]
+    fn test_plane_bounds_from_rect() {
+        let rect = Rect::new(Point2::new(0.1, 0.2), Point2::new(0.6, 0.9));
+        let bounds = PlaneBounds::from_rect(rect);
+        assert!((bounds.left - 0.1).abs() < 1e-6);
+        assert!((bounds.bottom - 0.2).abs() < 1e-6);
+        assert!((bounds.right - 0.6).abs() < 1e-6);
+        assert!((bounds.top - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_plane_bounds_empty() {
+        let empty = PlaneBounds::default();
+        assert!(empty.is_empty());
+
+        // Zero-width is empty
+        let zero_width = PlaneBounds::new(0.0, 0.0, 0.0, 1.0);
+        assert!(zero_width.is_empty());
+
+        // Inverted is empty
+        let inverted = PlaneBounds::new(1.0, 0.0, 0.0, 1.0);
+        assert!(inverted.is_empty());
+    }
+
+    /// Create a shape suitable for testing generate_glyph (in em units)
+    fn make_em_square_shape() -> Shape {
+        // A 0.5 x 0.5 em square starting at (0.1, 0.1)
+        let mut contour = Contour::new();
+        contour.add_line(Point2::new(0.1, 0.1), Point2::new(0.6, 0.1));
+        contour.add_line(Point2::new(0.6, 0.1), Point2::new(0.6, 0.6));
+        contour.add_line(Point2::new(0.6, 0.6), Point2::new(0.1, 0.6));
+        contour.add_line(Point2::new(0.1, 0.6), Point2::new(0.1, 0.1));
+
+        let mut shape = Shape::new();
+        shape.add_contour(contour);
+        shape
+    }
+
+    #[test]
+    fn test_generate_glyph_basic() {
+        let generator = MsdfGenerator::new();
+        let mut shape = make_em_square_shape();
+        let glyph_bounds = Rect::new(Point2::new(0.1, 0.1), Point2::new(0.6, 0.6));
+
+        let result = generator.generate_glyph(
+            &mut shape,
+            glyph_bounds,
+            48.0,  // em_size
+            4.0,   // range
+            DistanceFieldFormat::Sdf,
+        );
+
+        // Bitmap should be sized to content + padding
+        // Glyph is 0.5em * 48 = 24px, plus 2 * 4px range = 32px
+        // Allow +/- 1 pixel for floating point rounding
+        assert!(result.bitmap.width() >= 32 && result.bitmap.width() <= 33,
+            "width should be ~32, got {}", result.bitmap.width());
+        assert!(result.bitmap.height() >= 32 && result.bitmap.height() <= 33,
+            "height should be ~32, got {}", result.bitmap.height());
+        assert_eq!(result.bitmap.channels(), 1);
+
+        // plane_bounds should be glyph bounds + range in em units
+        // range = 4px / 48 = 0.0833... em
+        let range_em = 4.0 / 48.0;
+        assert!((result.plane_bounds.left - (0.1 - range_em)).abs() < 1e-5);
+        assert!((result.plane_bounds.bottom - (0.1 - range_em)).abs() < 1e-5);
+        assert!((result.plane_bounds.right - (0.6 + range_em)).abs() < 1e-5);
+        assert!((result.plane_bounds.top - (0.6 + range_em)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_generate_glyph_msdf() {
+        let generator = MsdfGenerator::new();
+        let mut shape = make_em_square_shape();
+        let glyph_bounds = Rect::new(Point2::new(0.1, 0.1), Point2::new(0.6, 0.6));
+
+        let result = generator.generate_glyph(
+            &mut shape,
+            glyph_bounds,
+            48.0,
+            4.0,
+            DistanceFieldFormat::Msdf,
+        );
+
+        assert_eq!(result.bitmap.channels(), 3);
+
+        // Center pixel should be inside
+        let cx = result.bitmap.width() / 2;
+        let cy = result.bitmap.height() / 2;
+        let r = result.bitmap.get_channel(cx, cy, 0);
+        let g = result.bitmap.get_channel(cx, cy, 1);
+        let b = result.bitmap.get_channel(cx, cy, 2);
+        let m = median_u8(r, g, b);
+        assert!(m > 128, "Center should be inside, got median {}", m);
+    }
+
+    #[test]
+    fn test_generate_glyph_mtsdf() {
+        let generator = MsdfGenerator::new();
+        let mut shape = make_em_square_shape();
+        let glyph_bounds = Rect::new(Point2::new(0.1, 0.1), Point2::new(0.6, 0.6));
+
+        let result = generator.generate_glyph(
+            &mut shape,
+            glyph_bounds,
+            48.0,
+            4.0,
+            DistanceFieldFormat::Mtsdf,
+        );
+
+        assert_eq!(result.bitmap.channels(), 4);
+
+        // Center pixel's alpha (true SDF) should be inside
+        let cx = result.bitmap.width() / 2;
+        let cy = result.bitmap.height() / 2;
+        let alpha = result.bitmap.get_channel(cx, cy, 3);
+        assert!(alpha > 128, "True SDF at center should be inside, got {}", alpha);
+    }
+
+    #[test]
+    fn test_generate_glyph_empty_shape() {
+        let generator = MsdfGenerator::new();
+        let mut shape = Shape::new(); // Empty shape
+        let glyph_bounds = Rect::new(Point2::new(0.0, 0.0), Point2::new(0.5, 0.5));
+
+        let result = generator.generate_glyph(
+            &mut shape,
+            glyph_bounds,
+            48.0,
+            4.0,
+            DistanceFieldFormat::Msdf,
+        );
+
+        // Should return empty bitmap for empty shape
+        assert_eq!(result.bitmap.width(), 0);
+        assert_eq!(result.bitmap.height(), 0);
+        assert!(result.plane_bounds.is_empty());
+    }
+
+    #[test]
+    fn test_generate_glyph_empty_bounds() {
+        let generator = MsdfGenerator::new();
+        let mut shape = make_em_square_shape();
+        let glyph_bounds = Rect::EMPTY; // Empty bounds
+
+        let result = generator.generate_glyph(
+            &mut shape,
+            glyph_bounds,
+            48.0,
+            4.0,
+            DistanceFieldFormat::Msdf,
+        );
+
+        // Should return empty bitmap for empty bounds
+        assert_eq!(result.bitmap.width(), 0);
+        assert_eq!(result.bitmap.height(), 0);
+    }
+
+    #[test]
+    fn test_generate_glyph_different_em_sizes() {
+        let generator = MsdfGenerator::new();
+        let glyph_bounds = Rect::new(Point2::new(0.0, 0.0), Point2::new(0.5, 0.5));
+
+        // At 48 pixels per em, 0.5em = 24px, so bitmap should be ~32px (24 + 2*4 range)
+        let mut shape1 = make_em_square_shape();
+        let result1 = generator.generate_glyph(
+            &mut shape1,
+            glyph_bounds,
+            48.0,
+            4.0,
+            DistanceFieldFormat::Sdf,
+        );
+
+        // At 96 pixels per em, 0.5em = 48px, so bitmap should be ~56px (48 + 2*4 range)
+        let mut shape2 = make_em_square_shape();
+        let result2 = generator.generate_glyph(
+            &mut shape2,
+            glyph_bounds,
+            96.0,
+            4.0,
+            DistanceFieldFormat::Sdf,
+        );
+
+        // Second bitmap should be larger
+        assert!(result2.bitmap.width() > result1.bitmap.width());
+        assert!(result2.bitmap.height() > result1.bitmap.height());
+
+        // But plane_bounds should be the same (they're in em units)
+        // Both have the same glyph bounds, same range in pixels, but different em_size
+        // So range_em differs: 4/48 vs 4/96
+        let range1_em = 4.0 / 48.0;
+        let range2_em = 4.0 / 96.0;
+
+        assert!((result1.plane_bounds.width() - (0.5 + 2.0 * range1_em)).abs() < 1e-5);
+        assert!((result2.plane_bounds.width() - (0.5 + 2.0 * range2_em)).abs() < 1e-5);
     }
 }
