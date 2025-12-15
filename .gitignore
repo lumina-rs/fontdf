@@ -1,1 +1,8 @@
 /target
+
+# Example output files
+/output/
+
+# Test fonts (download with scripts/download-test-fonts.sh)
+/tests/fonts/*.ttf
+/tests/fonts/*.otf

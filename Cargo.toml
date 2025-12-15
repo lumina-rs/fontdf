@@ -24,7 +24,7 @@ image = ["dep:image"]
 atlas = []
 
 # CLI tool
-cli = ["atlas", "image", "dep:clap"]
+cli = ["atlas", "image", "ttf-parser", "dep:clap"]
 
 # Parallel generation
 rayon = ["dep:rayon"]

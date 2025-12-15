@@ -158,7 +158,11 @@ impl Segment for LineSegment {
         let distance = distance_vec.length();
 
         // Determine sign using cross product (perpendicular distance sign)
-        // For CCW contours: positive cross = left side = inside = negative distance
+        // Cross product gives us which side of the edge the point is on:
+        // - Positive cross = point is to the left of edge direction
+        // - Negative cross = point is to the right of edge direction
+        // We use consistent convention: positive cross = negative distance (inside for CCW)
+        // The contour-level code will adjust based on actual winding.
         let cross = ab.x * aq.y - ab.y * aq.x;
         let sign = if cross >= 0.0 { -1.0 } else { 1.0 };
 
@@ -332,7 +336,7 @@ impl Segment for QuadraticSegment {
         let distance = to_point.length();
 
         // Sign from cross product with tangent
-        // For CCW contours: positive cross = left side = inside = negative distance
+        // Consistent convention: positive cross = inside (for CCW), adjusted at contour level
         let tangent = self.direction(min_t);
         let cross = tangent.x * to_point.y - tangent.y * to_point.x;
         let sign = if cross >= 0.0 { -1.0 } else { 1.0 };
@@ -548,7 +552,7 @@ impl Segment for CubicSegment {
         let distance = to_point.length();
 
         // Sign from cross product with tangent
-        // For CCW contours: positive cross = left side = inside = negative distance
+        // Consistent convention: positive cross = inside (for CCW), adjusted at contour level
         let tangent = self.direction(min_t);
         let cross = tangent.x * to_point.y - tangent.y * to_point.x;
         let sign = if cross >= 0.0 { -1.0 } else { 1.0 };

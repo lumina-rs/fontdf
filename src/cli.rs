@@ -3,20 +3,25 @@
 //! This module provides argument parsing and utilities for the fontdf CLI.
 //! The actual CLI binary is in `src/bin/fontdf.rs`.
 
+use std::path::PathBuf;
+
 use clap::Parser;
+
+use crate::core::DistanceFieldFormat;
+use crate::error::{Error, Result};
 
 /// Command-line arguments for the fontdf tool.
 #[derive(Parser, Debug)]
 #[command(name = "fontdf")]
-#[command(about = "Generate SDF/MSDF font atlases")]
+#[command(author, version, about = "Generate SDF/MSDF font atlases", long_about = None)]
 pub struct Args {
-    /// Input font file
+    /// Input font file (.ttf or .otf)
     #[arg(short, long)]
-    pub font: String,
+    pub font: PathBuf,
 
-    /// Output file path
+    /// Output file path (.png)
     #[arg(short, long)]
-    pub output: String,
+    pub output: PathBuf,
 
     /// Atlas width in pixels
     #[arg(long, default_value = "512")]
@@ -42,9 +47,13 @@ pub struct Args {
     #[arg(long, default_value = "ascii")]
     pub charset: String,
 
-    /// Padding between glyphs
+    /// Padding between glyphs in pixels
     #[arg(long, default_value = "2")]
     pub padding: u32,
+
+    /// Output metadata JSON file path (optional)
+    #[arg(long)]
+    pub metadata: Option<PathBuf>,
 }
 
 impl Args {
@@ -59,6 +68,16 @@ impl Args {
             "ascii" => (' '..='~').collect(),
             "latin1" => (' '..='~').chain('\u{A0}'..='\u{FF}').collect(),
             custom => custom.chars().collect(),
+        }
+    }
+
+    /// Parse the format string into a DistanceFieldFormat.
+    pub fn distance_field_format(&self) -> Result<DistanceFieldFormat> {
+        match self.format.to_lowercase().as_str() {
+            "sdf" => Ok(DistanceFieldFormat::Sdf),
+            "msdf" => Ok(DistanceFieldFormat::Msdf),
+            "mtsdf" => Ok(DistanceFieldFormat::Mtsdf),
+            _ => Err(Error::invalid_format(&self.format, "sdf, msdf, or mtsdf")),
         }
     }
 }

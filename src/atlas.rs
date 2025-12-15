@@ -4,6 +4,7 @@
 //! For runtime atlas management with dynamic updates, consider implementing your
 //! own solution with LRU eviction and GPU texture management.
 
+use crate::error::{Error, Result};
 use crate::math::Rect;
 
 /// A simple shelf-based atlas packer.
@@ -93,8 +94,8 @@ impl SimpleAtlas {
 
     /// Try to allocate a region for a glyph.
     ///
-    /// Returns `None` if the atlas is full.
-    pub fn allocate(&mut self, width: u32, height: u32) -> Option<AtlasRegion> {
+    /// Returns an error if the atlas is full.
+    pub fn allocate(&mut self, width: u32, height: u32) -> Result<AtlasRegion> {
         let padded_width = width + self.padding;
         let padded_height = height + self.padding;
 
@@ -108,7 +109,7 @@ impl SimpleAtlas {
 
         // Check if we have vertical space
         if self.shelf_y + padded_height > self.height {
-            return None;
+            return Err(Error::atlas_full(width, height));
         }
 
         let region = AtlasRegion {
@@ -121,22 +122,17 @@ impl SimpleAtlas {
         self.cursor_x += padded_width;
         self.shelf_height = self.shelf_height.max(padded_height);
 
-        Some(region)
+        Ok(region)
     }
 
     /// Insert bitmap data at a region.
     ///
-    /// # Panics
-    /// Panics if the bitmap dimensions don't match the region or channel count.
-    pub fn insert(&mut self, region: &AtlasRegion, data: &[u8]) {
+    /// Returns an error if the bitmap dimensions don't match the region or channel count.
+    pub fn insert(&mut self, region: &AtlasRegion, data: &[u8]) -> Result<()> {
         let expected_size = (region.width * region.height) as usize * self.channels;
-        assert_eq!(
-            data.len(),
-            expected_size,
-            "Bitmap size mismatch: expected {}, got {}",
-            expected_size,
-            data.len()
-        );
+        if data.len() != expected_size {
+            return Err(Error::atlas_size_mismatch(expected_size, data.len()));
+        }
 
         for y in 0..region.height {
             let src_offset = (y * region.width) as usize * self.channels;
@@ -146,6 +142,8 @@ impl SimpleAtlas {
             self.data[dst_offset..dst_offset + row_size]
                 .copy_from_slice(&data[src_offset..src_offset + row_size]);
         }
+
+        Ok(())
     }
 
     /// Get the raw atlas data.
@@ -172,15 +170,11 @@ mod tests {
     fn test_atlas_allocate() {
         let mut atlas = SimpleAtlas::new(256, 256, 3, 2);
 
-        let r1 = atlas.allocate(32, 32);
-        assert!(r1.is_some());
-        let r1 = r1.unwrap();
+        let r1 = atlas.allocate(32, 32).expect("first allocation should succeed");
         assert_eq!(r1.x, 2); // padding
         assert_eq!(r1.y, 2); // padding
 
-        let r2 = atlas.allocate(32, 32);
-        assert!(r2.is_some());
-        let r2 = r2.unwrap();
+        let r2 = atlas.allocate(32, 32).expect("second allocation should succeed");
         assert_eq!(r2.x, 36); // 2 + 32 + 2
     }
 
@@ -189,13 +183,40 @@ mod tests {
         let mut atlas = SimpleAtlas::new(100, 256, 1, 2);
 
         // Fill first shelf
-        atlas.allocate(30, 20).unwrap();
-        atlas.allocate(30, 20).unwrap();
-        atlas.allocate(30, 20).unwrap();
+        atlas.allocate(30, 20).expect("allocation 1");
+        atlas.allocate(30, 20).expect("allocation 2");
+        atlas.allocate(30, 20).expect("allocation 3");
 
         // Should wrap to new shelf
-        let r = atlas.allocate(30, 20).unwrap();
+        let r = atlas.allocate(30, 20).expect("allocation 4 (new shelf)");
         assert_eq!(r.x, 2);
         assert!(r.y > 20);
+    }
+
+    #[test]
+    fn test_atlas_full() {
+        let mut atlas = SimpleAtlas::new(64, 64, 1, 0);
+
+        // Should succeed
+        atlas.allocate(64, 64).expect("should fit exactly");
+
+        // Should fail - atlas is full
+        let result = atlas.allocate(1, 1);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_insert_size_mismatch() {
+        let mut atlas = SimpleAtlas::new(64, 64, 1, 0);
+        let region = atlas.allocate(8, 8).expect("allocation");
+
+        // Wrong size data
+        let bad_data = vec![0u8; 32]; // Should be 64 (8*8*1)
+        let result = atlas.insert(&region, &bad_data);
+        assert!(result.is_err());
+
+        // Correct size data
+        let good_data = vec![0u8; 64];
+        atlas.insert(&region, &good_data).expect("insert should succeed");
     }
 }

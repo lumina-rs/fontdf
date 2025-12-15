@@ -50,6 +50,7 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+pub mod error;
 pub mod math;
 pub mod core;
 
@@ -65,6 +66,9 @@ pub mod atlas;
 #[cfg(feature = "cli")]
 pub mod cli;
 
+// Re-export error types at crate root
+pub use crate::error::{Error, Result};
+
 // Re-export core types at crate root
 pub use crate::core::{
     Bitmap, DistanceFieldFormat, MsdfConfig, MsdfGenerator,
@@ -72,7 +76,7 @@ pub use crate::core::{
 
 pub use crate::math::{
     Contour, CubicSegment, EdgeSegment, LineSegment, QuadraticSegment,
-    Point2, Rect, Shape, SignedDistance, Winding,
+    Point2, Rect, Shape, ShapeError, SignedDistance, Winding,
 };
 
 // Re-export font bridge types

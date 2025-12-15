@@ -14,5 +14,5 @@ pub use point::Point2;
 pub use rect::Rect;
 pub use segment::{LineSegment, QuadraticSegment, CubicSegment, Segment, EdgeColor};
 pub use contour::{Contour, Winding, EdgeSegment};
-pub use shape::Shape;
+pub use shape::{Shape, ShapeError};
 pub use distance::SignedDistance;

@@ -1,5 +1,6 @@
 //! MSDF/SDF generation core algorithm.
 
+use crate::error::Result;
 use crate::math::{Point2, Shape, SignedDistance};
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
@@ -22,7 +23,16 @@ impl MsdfGenerator {
     /// Generate a distance field from a shape.
     ///
     /// The shape is modified in place to add edge coloring for MSDF/MTSDF.
+    ///
+    /// This method does not validate the shape or config. For validated generation,
+    /// use [`try_generate`](Self::try_generate).
     pub fn generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Bitmap {
+        // Step 0: Pre-compute and cache winding for all contours
+        // This is needed for correct signed distance calculation
+        for contour in &mut shape.contours {
+            contour.winding(); // Computes and caches
+        }
+
         // Step 1: Apply edge coloring if needed
         if config.format != DistanceFieldFormat::Sdf {
             if config.optimized_coloring {
@@ -53,6 +63,18 @@ impl MsdfGenerator {
         }
 
         bitmap
+    }
+
+    /// Generate a distance field from a shape with validation.
+    ///
+    /// This validates both the configuration and the shape before generation.
+    /// Use this method when working with untrusted input (e.g., user-provided fonts).
+    ///
+    /// The shape is modified in place to add edge coloring for MSDF/MTSDF.
+    pub fn try_generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Result<Bitmap> {
+        config.validate()?;
+        shape.validate()?;
+        Ok(self.generate(shape, config))
     }
 
     /// Generate a simple SDF (single channel).
@@ -171,28 +193,36 @@ impl MsdfGenerator {
     ///
     /// Returns (red_distance, green_distance, blue_distance).
     fn compute_channel_distances(&self, shape: &Shape, point: Point2) -> (f32, f32, f32) {
-        let mut min_r = SignedDistance::INFINITE;
-        let mut min_g = SignedDistance::INFINITE;
-        let mut min_b = SignedDistance::INFINITE;
+        // First, determine if the point is inside or outside the shape.
+        // This gives us the correct sign for all channels.
+        let inside = shape.contains_point(point);
+        let sign = if inside { -1.0 } else { 1.0 };
+
+        // Find the minimum UNSIGNED distance to edges of each color
+        let mut min_r_abs = f32::INFINITY;
+        let mut min_g_abs = f32::INFINITY;
+        let mut min_b_abs = f32::INFINITY;
 
         for contour in &shape.contours {
             for edge in &contour.edges {
                 let dist = edge.signed_distance(point);
+                let abs_dist = dist.distance.abs();
                 let color = edge.color();
 
-                if color.red {
-                    min_r = min_r.select_closer(dist);
+                if color.red && abs_dist < min_r_abs {
+                    min_r_abs = abs_dist;
                 }
-                if color.green {
-                    min_g = min_g.select_closer(dist);
+                if color.green && abs_dist < min_g_abs {
+                    min_g_abs = abs_dist;
                 }
-                if color.blue {
-                    min_b = min_b.select_closer(dist);
+                if color.blue && abs_dist < min_b_abs {
+                    min_b_abs = abs_dist;
                 }
             }
         }
 
-        (min_r.distance, min_g.distance, min_b.distance)
+        // Apply the shape-level sign to get proper signed distances
+        (sign * min_r_abs, sign * min_g_abs, sign * min_b_abs)
     }
 }
 

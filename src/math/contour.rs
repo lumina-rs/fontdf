@@ -120,18 +120,26 @@ impl EdgeSegment {
 pub struct Contour {
     /// The edge segments making up this contour
     pub edges: Vec<EdgeSegment>,
+
+    /// Cached winding direction. None if not yet computed.
+    /// Use `winding()` to compute and cache, or `cached_winding()` to check cache.
+    cached_winding: Option<Winding>,
 }
 
 impl Contour {
     /// Create an empty contour
     pub fn new() -> Self {
-        Self { edges: Vec::new() }
+        Self {
+            edges: Vec::new(),
+            cached_winding: None,
+        }
     }
 
     /// Create a contour with pre-allocated capacity
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             edges: Vec::with_capacity(capacity),
+            cached_winding: None,
         }
     }
 
@@ -178,7 +186,29 @@ impl Contour {
     /// Compute the winding direction of this contour.
     ///
     /// Uses the shoelace formula to compute the signed area.
-    pub fn winding(&self) -> Winding {
+    /// The result is cached for future calls.
+    pub fn winding(&mut self) -> Winding {
+        if let Some(w) = self.cached_winding {
+            return w;
+        }
+
+        let winding = self.compute_winding();
+        self.cached_winding = Some(winding);
+        winding
+    }
+
+    /// Get the cached winding without computing if not cached.
+    pub fn cached_winding(&self) -> Option<Winding> {
+        self.cached_winding
+    }
+
+    /// Set the winding direction (e.g., after normalization).
+    pub fn set_winding(&mut self, winding: Winding) {
+        self.cached_winding = Some(winding);
+    }
+
+    /// Compute winding direction without caching.
+    fn compute_winding(&self) -> Winding {
         let mut area = 0.0;
 
         for edge in &self.edges {
@@ -204,7 +234,36 @@ impl Contour {
     ///
     /// Returns the minimum distance to any edge, with the sign indicating
     /// whether the point is inside (negative) or outside (positive).
+    ///
+    /// **Important**: For correct sign interpretation, call `winding()` first
+    /// to cache the winding direction. If winding is not cached, this method
+    /// will compute it (but this is more expensive).
     pub fn signed_distance(&self, point: Point2) -> SignedDistance {
+        let mut min_dist = SignedDistance::INFINITE;
+
+        for edge in &self.edges {
+            let dist = edge.signed_distance(point);
+            min_dist = min_dist.select_closer(dist);
+        }
+
+        // Adjust sign based on winding direction.
+        // The segment code assumes CCW winding (left of edge = inside = negative).
+        // For CW contours (outer fills in TrueType), we need to flip the sign.
+        let winding = self.cached_winding.unwrap_or_else(|| self.compute_winding());
+
+        if winding == Winding::Clockwise {
+            // Flip sign for clockwise contours
+            SignedDistance::new(-min_dist.distance, min_dist.dot)
+        } else {
+            min_dist
+        }
+    }
+
+    /// Compute signed distance without winding adjustment.
+    ///
+    /// This returns the raw signed distance based on local edge geometry only.
+    /// Use this when you need to handle winding manually.
+    pub fn signed_distance_raw(&self, point: Point2) -> SignedDistance {
         let mut min_dist = SignedDistance::INFINITE;
 
         for edge in &self.edges {
@@ -250,6 +309,7 @@ impl Contour {
     /// Reverse the direction of this contour.
     ///
     /// This reverses the order of edges and flips each edge's direction.
+    /// The winding direction cache is updated to reflect the reversal.
     pub fn reverse(&mut self) {
         self.edges.reverse();
 
@@ -266,6 +326,11 @@ impl Contour {
                     c.p3, c.p2, c.p1, c.p0, c.color,
                 )),
             };
+        }
+
+        // Update cached winding if it was computed
+        if let Some(w) = self.cached_winding {
+            self.cached_winding = Some(w.reverse());
         }
     }
 }
@@ -295,7 +360,7 @@ mod tests {
 
     #[test]
     fn test_contour_winding() {
-        let c = make_square_contour();
+        let mut c = make_square_contour();
         // Counter-clockwise when going right, up, left, down
         let winding = c.winding();
         // The square goes: right -> up -> left -> down
@@ -327,10 +392,10 @@ mod tests {
     #[test]
     fn test_contour_reverse() {
         let mut c = make_square_contour();
-        let original_winding = c.winding();
-        c.reverse();
-        let reversed_winding = c.winding();
-        // Winding should be opposite after reversal
+        let original_winding = c.winding(); // Computes and caches
+        c.reverse(); // Should flip the cached winding
+        // The cached winding should now be the opposite
+        let reversed_winding = c.cached_winding().expect("winding should be cached");
         assert_ne!(original_winding, reversed_winding);
     }
 }

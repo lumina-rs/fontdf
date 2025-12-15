@@ -2,6 +2,8 @@
 
 use std::f32::consts::PI;
 
+use crate::error::{Error, Result};
+
 /// Distance field output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DistanceFieldFormat {
@@ -141,6 +143,38 @@ impl MsdfConfig {
         self
     }
 
+    /// Validate the configuration.
+    ///
+    /// Returns an error if any configuration values are invalid.
+    pub fn validate(&self) -> Result<()> {
+        if self.width == 0 {
+            return Err(Error::invalid_config("width", "must be greater than 0"));
+        }
+        if self.height == 0 {
+            return Err(Error::invalid_config("height", "must be greater than 0"));
+        }
+        if self.range <= 0.0 {
+            return Err(Error::invalid_config("range", "must be positive"));
+        }
+        if self.range.is_nan() || self.range.is_infinite() {
+            return Err(Error::invalid_config("range", "must be finite"));
+        }
+        if let Some(scale) = self.scale {
+            if scale <= 0.0 || scale.is_nan() || scale.is_infinite() {
+                return Err(Error::invalid_config("scale", "must be positive and finite"));
+            }
+        }
+        if let Some((tx, ty)) = self.translate {
+            if tx.is_nan() || tx.is_infinite() || ty.is_nan() || ty.is_infinite() {
+                return Err(Error::invalid_config("translate", "must be finite"));
+            }
+        }
+        if self.angle_threshold.is_nan() || self.angle_threshold.is_infinite() {
+            return Err(Error::invalid_config("angle_threshold", "must be finite"));
+        }
+        Ok(())
+    }
+
     /// Compute the scale and translation to fit a shape.
     ///
     /// Returns (scale, translate_x, translate_y)
@@ -210,5 +244,41 @@ mod tests {
         // Should be centered
         assert!(tx > 0.0);
         assert!(ty > 0.0);
+    }
+
+    #[test]
+    fn test_validate_valid_config() {
+        let config = MsdfConfig::default();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_validate_zero_dimensions() {
+        let config = MsdfConfig::new(0, 32);
+        assert!(config.validate().is_err());
+
+        let config = MsdfConfig::new(32, 0);
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_validate_invalid_range() {
+        let config = MsdfConfig::new(32, 32).with_range(0.0);
+        assert!(config.validate().is_err());
+
+        let config = MsdfConfig::new(32, 32).with_range(-1.0);
+        assert!(config.validate().is_err());
+
+        let config = MsdfConfig::new(32, 32).with_range(f32::NAN);
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_validate_invalid_scale() {
+        let config = MsdfConfig::new(32, 32).with_scale(0.0);
+        assert!(config.validate().is_err());
+
+        let config = MsdfConfig::new(32, 32).with_scale(-1.0);
+        assert!(config.validate().is_err());
     }
 }
