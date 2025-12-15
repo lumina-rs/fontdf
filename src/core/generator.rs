@@ -16,7 +16,7 @@
 //! mapping bitmap row `y` to font coordinate `(height - 1 - y)`.
 
 use crate::error::Result;
-use crate::math::{Point2, Shape, SignedDistance};
+use crate::math::{Point2, Shape};
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::edge_coloring::{color_edges, color_edges_optimized};
@@ -121,15 +121,23 @@ impl MsdfGenerator {
                 let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
                 let point = Point2::new(px, py);
 
-                // Compute minimum signed distance to any edge
-                let mut min_dist = SignedDistance::INFINITE;
+                // Compute minimum unsigned distance to any edge
+                let mut min_abs_dist = f32::INFINITY;
                 for contour in &shape.contours {
                     let dist = contour.signed_distance(point);
-                    min_dist = min_dist.select_closer(dist);
+                    let abs_dist = dist.distance.abs();
+                    if abs_dist < min_abs_dist {
+                        min_abs_dist = abs_dist;
+                    }
                 }
 
+                // Determine sign using point-in-polygon test (handles holes correctly)
+                // Standard MSDF convention: positive = inside, negative = outside
+                let inside = shape.contains_point(point);
+                let sign = if inside { 1.0 } else { -1.0 };
+
                 // Scale distance to pixel units and encode
-                let pixel_dist = min_dist.distance * scale;
+                let pixel_dist = sign * min_abs_dist * scale;
                 let encoded = Bitmap::encode_distance(pixel_dist, config.range);
                 bitmap.set_channel(x, y, 0, encoded);
             }
@@ -196,13 +204,18 @@ impl MsdfGenerator {
                 // Compute signed distance for each color channel
                 let (r, g, b) = self.compute_channel_distances(shape, point);
 
-                // Compute true SDF (minimum distance to any edge)
-                let mut min_dist = SignedDistance::INFINITE;
+                // Compute true SDF (minimum unsigned distance, then apply sign from contains_point)
+                // This correctly handles shapes with holes using the even-odd fill rule
+                let mut min_abs_dist = f32::INFINITY;
                 for contour in &shape.contours {
                     let dist = contour.signed_distance(point);
-                    min_dist = min_dist.select_closer(dist);
+                    let abs_dist = dist.distance.abs();
+                    if abs_dist < min_abs_dist {
+                        min_abs_dist = abs_dist;
+                    }
                 }
-                let true_sdf = min_dist.distance;
+                let inside = shape.contains_point(point);
+                let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
 
                 // Scale to pixel units and encode
                 let r_encoded = Bitmap::encode_distance(r * scale, config.range);
@@ -221,11 +234,16 @@ impl MsdfGenerator {
     /// Compute the signed distance for each RGB channel.
     ///
     /// Returns (red_distance, green_distance, blue_distance).
+    ///
+    /// Sign convention (standard MSDF):
+    /// - Positive distance = inside the shape
+    /// - Negative distance = outside the shape
     fn compute_channel_distances(&self, shape: &Shape, point: Point2) -> (f32, f32, f32) {
         // First, determine if the point is inside or outside the shape.
         // This gives us the correct sign for all channels.
+        // Standard MSDF convention: positive = inside, negative = outside.
         let inside = shape.contains_point(point);
-        let sign = if inside { -1.0 } else { 1.0 };
+        let sign = if inside { 1.0 } else { -1.0 };
 
         // Find the minimum UNSIGNED distance to edges of each color
         let mut min_r_abs = f32::INFINITY;
@@ -300,9 +318,9 @@ mod tests {
         assert_eq!(bitmap.height(), 32);
         assert_eq!(bitmap.channels(), 1);
 
-        // Center pixel should be inside (< 128)
+        // Center pixel should be inside (> 128 with standard MSDF convention)
         let center = bitmap.get_channel(16, 16, 0);
-        assert!(center < 128, "Center should be inside, got {}", center);
+        assert!(center > 128, "Center should be inside (>128), got {}", center);
     }
 
     #[test]
@@ -322,9 +340,9 @@ mod tests {
         let g = bitmap.get_channel(16, 16, 1);
         let b = bitmap.get_channel(16, 16, 2);
 
-        // At least some channels should indicate "inside"
+        // Median should indicate "inside" (> 128 with standard MSDF convention)
         let m = median_u8(r, g, b);
-        assert!(m < 140, "Median at center should indicate inside, got {}", m);
+        assert!(m > 128, "Median at center should indicate inside (>128), got {}", m);
     }
 
     #[test]
@@ -339,9 +357,9 @@ mod tests {
 
         assert_eq!(bitmap.channels(), 4);
 
-        // Alpha channel should be true SDF
+        // Alpha channel should be true SDF (> 128 inside with standard convention)
         let alpha = bitmap.get_channel(16, 16, 3);
-        assert!(alpha < 128, "True SDF at center should indicate inside, got {}", alpha);
+        assert!(alpha > 128, "True SDF at center should indicate inside (>128), got {}", alpha);
     }
 
     #[test]

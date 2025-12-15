@@ -38,8 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ImageBuffer::from_raw(bitmap.width(), bitmap.height(), bitmap.data().to_vec())
                 .ok_or("Failed to create image buffer")?;
 
-        img.save("custom_shape_output.png")?;
-        println!("Saved to custom_shape_output.png");
+        std::fs::create_dir_all("output")?;
+        img.save("output/custom_shape_output.png")?;
+        println!("Saved to output/custom_shape_output.png");
     }
 
     Ok(())

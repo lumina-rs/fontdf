@@ -80,8 +80,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ImageBuffer::from_raw(width, height, atlas.data().to_vec())
                 .ok_or("Failed to create image buffer")?;
 
-        img.save("font_atlas_output.png")?;
-        println!("Saved to font_atlas_output.png");
+        std::fs::create_dir_all("output")?;
+        img.save("output/font_atlas_output.png")?;
+        println!("Saved to output/font_atlas_output.png");
     }
 
     Ok(())

@@ -136,9 +136,12 @@ impl Bitmap {
     /// Encode a signed distance value to a byte (0-255).
     ///
     /// Maps [-range, +range] to [0, 255], where:
-    /// - 0 = -range (deep inside)
+    /// - 0 = -range (far outside the shape)
     /// - 128 = 0 (on the edge)
-    /// - 255 = +range (far outside)
+    /// - 255 = +range (deep inside the shape)
+    ///
+    /// This follows the standard MSDF convention where positive distances
+    /// indicate interior regions and negative distances indicate exterior.
     pub fn encode_distance(distance: f32, range: f32) -> u8 {
         let normalized = (distance / range + 1.0) * 0.5;
         (normalized.clamp(0.0, 1.0) * 255.0).round() as u8

@@ -233,7 +233,11 @@ impl Contour {
     /// Compute the signed distance from a point to this contour.
     ///
     /// Returns the minimum distance to any edge, with the sign indicating
-    /// whether the point is inside (negative) or outside (positive).
+    /// whether the point is inside (positive) or outside (negative).
+    ///
+    /// This follows the standard MSDF convention:
+    /// - Positive distance = inside the shape
+    /// - Negative distance = outside the shape
     ///
     /// **Important**: For correct sign interpretation, call `winding()` first
     /// to cache the winding direction. If winding is not cached, this method
@@ -247,12 +251,17 @@ impl Contour {
         }
 
         // Adjust sign based on winding direction.
-        // The segment code assumes CCW winding (left of edge = inside = negative).
-        // For CW contours (outer fills in TrueType), we need to flip the sign.
+        // The segment code uses: left of edge direction = negative distance.
+        // For CW contours (outer fills in TrueType), points inside are to the RIGHT
+        // of the edge direction, so they get positive distance from segments.
+        // For CCW contours (holes), points inside are to the LEFT, getting negative.
+        //
+        // We want standard MSDF convention: inside = positive, outside = negative.
+        // So we flip the sign for CCW contours to make inside positive.
         let winding = self.cached_winding.unwrap_or_else(|| self.compute_winding());
 
-        if winding == Winding::Clockwise {
-            // Flip sign for clockwise contours
+        if winding == Winding::CounterClockwise {
+            // Flip sign for CCW contours to maintain inside = positive
             SignedDistance::new(-min_dist.distance, min_dist.dot)
         } else {
             min_dist
