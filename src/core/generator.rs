@@ -165,6 +165,24 @@ impl Default for PlaneBounds {
     }
 }
 
+/// Transform parameters for glyph distance field generation.
+///
+/// Bundles the coordinate mapping parameters needed to convert between
+/// bitmap pixel coordinates and shape (em unit) coordinates.
+#[derive(Debug, Clone, Copy)]
+struct GlyphTransform {
+    /// SDF range in pixels (distance field extent).
+    range: f32,
+    /// Scale factor from em units to pixels.
+    scale: f32,
+    /// Inverse scale (1/scale) for pixel to em conversion.
+    inv_scale: f32,
+    /// X translation: where shape x=0 maps in bitmap pixels.
+    translate_x: f32,
+    /// Y translation: where shape y=0 maps in bitmap pixels.
+    translate_y: f32,
+}
+
 /// Result of generating a glyph with tight bounds.
 ///
 /// Unlike [`GeneratedBitmap`], this struct is designed for atlas packing workflows
@@ -382,18 +400,23 @@ impl MsdfGenerator {
 
         // Scale is 1.0 because shape is already in pixel units (em_size applied to bounds)
         // But the actual shape is still in em units, so we need em_size as scale
-        let scale = em_size;
-        let inv_scale = 1.0 / scale;
+        let transform = GlyphTransform {
+            range,
+            scale: em_size,
+            inv_scale: 1.0 / em_size,
+            translate_x,
+            translate_y,
+        };
 
         match format {
             DistanceFieldFormat::Sdf => {
-                self.generate_glyph_sdf(shape, &mut bitmap, range, scale, inv_scale, translate_x, translate_y);
+                self.generate_glyph_sdf(shape, &mut bitmap, &transform);
             }
             DistanceFieldFormat::Msdf => {
-                self.generate_glyph_msdf(shape, &mut bitmap, range, scale, inv_scale, translate_x, translate_y);
+                self.generate_glyph_msdf(shape, &mut bitmap, &transform);
             }
             DistanceFieldFormat::Mtsdf => {
-                self.generate_glyph_mtsdf(shape, &mut bitmap, range, scale, inv_scale, translate_x, translate_y);
+                self.generate_glyph_mtsdf(shape, &mut bitmap, &transform);
             }
         }
 
@@ -404,16 +427,7 @@ impl MsdfGenerator {
     }
 
     /// Generate SDF for a variable-size glyph bitmap.
-    fn generate_glyph_sdf(
-        &self,
-        shape: &Shape,
-        bitmap: &mut Bitmap,
-        range: f32,
-        scale: f32,
-        inv_scale: f32,
-        translate_x: f32,
-        translate_y: f32,
-    ) {
+    fn generate_glyph_sdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
         let height = bitmap.height();
         let width = bitmap.width();
 
@@ -421,9 +435,9 @@ impl MsdfGenerator {
             for x in 0..width {
                 // Convert bitmap pixel to shape coordinates
                 // Y is flipped for image coordinate system
-                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
+                let px = (x as f32 + 0.5 - transform.translate_x) * transform.inv_scale;
                 let flipped_y = height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
+                let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
                 let point = Point2::new(px, py);
 
                 // Compute minimum unsigned distance to any edge
@@ -441,39 +455,30 @@ impl MsdfGenerator {
                 let sign = if inside { 1.0 } else { -1.0 };
 
                 // Scale distance to pixel units and encode
-                let pixel_dist = sign * min_abs_dist * scale;
-                let encoded = Bitmap::encode_distance(pixel_dist, range);
+                let pixel_dist = sign * min_abs_dist * transform.scale;
+                let encoded = Bitmap::encode_distance(pixel_dist, transform.range);
                 bitmap.set_channel(x, y, 0, encoded);
             }
         }
     }
 
     /// Generate MSDF for a variable-size glyph bitmap.
-    fn generate_glyph_msdf(
-        &self,
-        shape: &Shape,
-        bitmap: &mut Bitmap,
-        range: f32,
-        scale: f32,
-        inv_scale: f32,
-        translate_x: f32,
-        translate_y: f32,
-    ) {
+    fn generate_glyph_msdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
         let height = bitmap.height();
         let width = bitmap.width();
 
         for y in 0..height {
             for x in 0..width {
-                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
+                let px = (x as f32 + 0.5 - transform.translate_x) * transform.inv_scale;
                 let flipped_y = height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
+                let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
                 let point = Point2::new(px, py);
 
                 let (r, g, b) = self.compute_channel_distances(shape, point);
 
-                let r_encoded = Bitmap::encode_distance(r * scale, range);
-                let g_encoded = Bitmap::encode_distance(g * scale, range);
-                let b_encoded = Bitmap::encode_distance(b * scale, range);
+                let r_encoded = Bitmap::encode_distance(r * transform.scale, transform.range);
+                let g_encoded = Bitmap::encode_distance(g * transform.scale, transform.range);
+                let b_encoded = Bitmap::encode_distance(b * transform.scale, transform.range);
 
                 bitmap.set_channel(x, y, 0, r_encoded);
                 bitmap.set_channel(x, y, 1, g_encoded);
@@ -483,24 +488,15 @@ impl MsdfGenerator {
     }
 
     /// Generate MTSDF for a variable-size glyph bitmap.
-    fn generate_glyph_mtsdf(
-        &self,
-        shape: &Shape,
-        bitmap: &mut Bitmap,
-        range: f32,
-        scale: f32,
-        inv_scale: f32,
-        translate_x: f32,
-        translate_y: f32,
-    ) {
+    fn generate_glyph_mtsdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
         let height = bitmap.height();
         let width = bitmap.width();
 
         for y in 0..height {
             for x in 0..width {
-                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
+                let px = (x as f32 + 0.5 - transform.translate_x) * transform.inv_scale;
                 let flipped_y = height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
+                let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
                 let point = Point2::new(px, py);
 
                 let (r, g, b) = self.compute_channel_distances(shape, point);
@@ -517,10 +513,10 @@ impl MsdfGenerator {
                 let inside = shape.contains_point(point);
                 let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
 
-                let r_encoded = Bitmap::encode_distance(r * scale, range);
-                let g_encoded = Bitmap::encode_distance(g * scale, range);
-                let b_encoded = Bitmap::encode_distance(b * scale, range);
-                let a_encoded = Bitmap::encode_distance(true_sdf * scale, range);
+                let r_encoded = Bitmap::encode_distance(r * transform.scale, transform.range);
+                let g_encoded = Bitmap::encode_distance(g * transform.scale, transform.range);
+                let b_encoded = Bitmap::encode_distance(b * transform.scale, transform.range);
+                let a_encoded = Bitmap::encode_distance(true_sdf * transform.scale, transform.range);
 
                 bitmap.set_channel(x, y, 0, r_encoded);
                 bitmap.set_channel(x, y, 1, g_encoded);

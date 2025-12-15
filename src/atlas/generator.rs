@@ -45,9 +45,10 @@ struct GlyphGenData {
 }
 
 /// Character set specification for atlas generation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Charset {
     /// ASCII printable characters (32-126)
+    #[default]
     Ascii,
     /// ASCII + Latin-1 Supplement (32-255)
     Latin1,
@@ -73,12 +74,6 @@ impl Charset {
     /// Create a charset from a string of characters.
     pub fn from_string(s: &str) -> Self {
         Charset::Custom(s.chars().collect())
-    }
-}
-
-impl Default for Charset {
-    fn default() -> Self {
-        Charset::Ascii
     }
 }
 

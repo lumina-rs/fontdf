@@ -520,17 +520,14 @@ impl<'a> FontFace<'a> {
     ) {
         use ttf_parser::kern::Format;
 
-        match subtable.format {
-            Format::Format0(format0) => {
-                for pair in format0.pairs {
-                    if pair.value != 0 {
-                        pairs.push(KerningPair::new(pair.left().0, pair.right().0, pair.value));
-                    }
+        // Only Format0 is supported; Format 2 and 3 are less common
+        // state machine kerning formats that we skip
+        if let Format::Format0(format0) = subtable.format {
+            for pair in format0.pairs {
+                if pair.value != 0 {
+                    pairs.push(KerningPair::new(pair.left().0, pair.right().0, pair.value));
                 }
             }
-            // Format 2 and 3 are less common and more complex
-            // They're typically used for state machine kerning
-            _ => {}
         }
     }
 }
