@@ -6,3 +6,6 @@
 # Test fonts (download with scripts/download-test-fonts.sh)
 /tests/fonts/*.ttf
 /tests/fonts/*.otf
+
+# Internal documentation (implementation plans, notes)
+/docs/
