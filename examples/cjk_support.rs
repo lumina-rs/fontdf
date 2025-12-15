@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_range(4.0)
             .with_format(DistanceFieldFormat::Msdf);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
         // Save as PNG
         #[cfg(feature = "image")]
@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ch.to_string().chars().next().unwrap_or('_'));
 
             let img: ImageBuffer<Rgb<u8>, _> =
-                ImageBuffer::from_raw(bitmap.width(), bitmap.height(), bitmap.data().to_vec())
+                ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
                     .ok_or("Failed to create image buffer")?;
 
             img.save(&filename)?;
@@ -165,7 +165,7 @@ fn generate_combined_preview(
             .with_range(4.0)
             .with_format(DistanceFieldFormat::Msdf);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
         // Copy glyph to combined image
         let x_offset = col * cell_size + padding;
@@ -173,9 +173,9 @@ fn generate_combined_preview(
 
         for y in 0..glyph_size {
             for x in 0..glyph_size {
-                let r = bitmap.get_channel(x, y, 0);
-                let g = bitmap.get_channel(x, y, 1);
-                let b = bitmap.get_channel(x, y, 2);
+                let r = result.bitmap.get_channel(x, y, 0);
+                let g = result.bitmap.get_channel(x, y, 1);
+                let b = result.bitmap.get_channel(x, y, 2);
 
                 combined.put_pixel(
                     x_offset + x,

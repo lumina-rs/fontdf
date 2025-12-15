@@ -151,15 +151,18 @@ fn test_msdf_generation() {
         .with_range(4.0)
         .with_format(DistanceFieldFormat::Msdf);
 
-    let bitmap = generator.generate(&mut shape, &config);
+    let result = generator.generate(&mut shape, &config);
 
     // MSDF should have 3 channels
-    assert_eq!(bitmap.channels(), 3);
-    assert_eq!(bitmap.width(), 48);
-    assert_eq!(bitmap.height(), 48);
+    assert_eq!(result.bitmap.channels(), 3);
+    assert_eq!(result.bitmap.width(), 48);
+    assert_eq!(result.bitmap.height(), 48);
+
+    // Verify transform metadata is populated
+    assert!(result.scale > 0.0, "Scale should be positive");
 
     // Data should be non-zero (not all black)
-    let data = bitmap.data();
+    let data = result.bitmap.data();
     let has_nonzero = data.iter().any(|&b| b != 0 && b != 128);
     assert!(has_nonzero, "MSDF data should have non-zero values");
 }
@@ -310,9 +313,9 @@ fn test_full_atlas_generation_pipeline() {
             .with_range(4.0)
             .with_format(DistanceFieldFormat::Msdf);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
         let region = atlas.allocate(48, 48).expect("atlas should have space");
-        atlas.insert(&region, bitmap.data()).expect("insert should work");
+        atlas.insert(&region, result.bitmap.data()).expect("insert should work");
 
         glyphs.push(GlyphData {
             codepoint: c as u32,

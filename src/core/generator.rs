@@ -14,12 +14,73 @@
 //! During SDF generation, we flip the Y-axis so that the output bitmap can be saved
 //! directly to standard image formats without appearing upside-down. This is done by
 //! mapping bitmap row `y` to font coordinate `(height - 1 - y)`.
+//!
+//! # Origin Tracking
+//!
+//! The [`GeneratedBitmap`] struct includes transform information that allows callers
+//! to determine where the shape's origin (0, 0) maps to within the output bitmap.
+//! This is essential for text rendering, where glyphs must be positioned relative
+//! to the typographic baseline.
 
 use crate::error::Result;
 use crate::math::{Point2, Shape};
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::edge_coloring::{color_edges, color_edges_optimized};
+
+/// Result of MSDF/SDF generation, containing the bitmap and transform metadata.
+///
+/// The transform fields allow callers to determine where the shape's coordinate
+/// system maps to within the output bitmap. This is essential for correctly
+/// positioning glyphs during text rendering.
+///
+/// # Coordinate Convention
+///
+/// - `translate_x` and `translate_y` are in **bitmap pixel coordinates**
+/// - The bitmap uses Y-down coordinates (row 0 at top)
+/// - The shape origin (0, 0) maps to bitmap position (`translate_x`, `translate_y`)
+///   after accounting for the Y-flip
+///
+/// # Computing Glyph Origin
+///
+/// For text rendering, you typically need to know where the glyph's typographic
+/// origin (baseline cursor position) ended up in the bitmap:
+///
+/// ```ignore
+/// // Where shape x=0 maps in the bitmap (horizontal origin)
+/// let origin_x = result.translate_x;
+///
+/// // Where shape y=0 maps in the bitmap (baseline), accounting for Y-flip
+/// let origin_y = (result.bitmap.height() as f32) - result.translate_y;
+/// ```
+#[derive(Debug, Clone)]
+pub struct GeneratedBitmap {
+    /// The generated distance field bitmap.
+    pub bitmap: Bitmap,
+
+    /// Scale factor applied during generation (shape units → pixels).
+    ///
+    /// To convert a distance in shape units to pixels: `distance_px = distance * scale`
+    pub scale: f32,
+
+    /// X translation in bitmap pixels.
+    ///
+    /// This is where shape coordinate x=0 maps to in the bitmap.
+    /// Combined with `scale`, defines the full transform from shape to bitmap coordinates.
+    pub translate_x: f32,
+
+    /// Y translation in bitmap pixels (in font/shape coordinate space, Y-up).
+    ///
+    /// **Important**: This value is in the pre-flip coordinate space. The bitmap
+    /// stores pixels with Y-down (row 0 at top), but this translation is computed
+    /// before the Y-flip is applied during generation.
+    ///
+    /// To find where the shape's y=0 (baseline) maps in bitmap coordinates:
+    /// ```ignore
+    /// let baseline_in_bitmap = (bitmap.height() as f32) - translate_y;
+    /// ```
+    pub translate_y: f32,
+}
 
 /// The MSDF generator.
 ///
@@ -37,11 +98,15 @@ impl MsdfGenerator {
 
     /// Generate a distance field from a shape.
     ///
+    /// Returns a [`GeneratedBitmap`] containing the distance field and the transform
+    /// parameters used during generation. The transform can be used to determine
+    /// where the shape's origin maps to within the bitmap.
+    ///
     /// The shape is modified in place to add edge coloring for MSDF/MTSDF.
     ///
     /// This method does not validate the shape or config. For validated generation,
     /// use [`try_generate`](Self::try_generate).
-    pub fn generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Bitmap {
+    pub fn generate(&self, shape: &mut Shape, config: &MsdfConfig) -> GeneratedBitmap {
         // Step 0: Pre-compute and cache winding for all contours
         // This is needed for correct signed distance calculation
         for contour in &mut shape.contours {
@@ -77,7 +142,12 @@ impl MsdfGenerator {
             }
         }
 
-        bitmap
+        GeneratedBitmap {
+            bitmap,
+            scale,
+            translate_x,
+            translate_y,
+        }
     }
 
     /// Generate a distance field from a shape with validation.
@@ -86,7 +156,7 @@ impl MsdfGenerator {
     /// Use this method when working with untrusted input (e.g., user-provided fonts).
     ///
     /// The shape is modified in place to add edge coloring for MSDF/MTSDF.
-    pub fn try_generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Result<Bitmap> {
+    pub fn try_generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Result<GeneratedBitmap> {
         config.validate()?;
         shape.validate()?;
         Ok(self.generate(shape, config))
@@ -312,14 +382,17 @@ mod tests {
             .with_range(4.0)
             .with_format(DistanceFieldFormat::Sdf);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
-        assert_eq!(bitmap.width(), 32);
-        assert_eq!(bitmap.height(), 32);
-        assert_eq!(bitmap.channels(), 1);
+        assert_eq!(result.bitmap.width(), 32);
+        assert_eq!(result.bitmap.height(), 32);
+        assert_eq!(result.bitmap.channels(), 1);
+
+        // Verify transform values are populated
+        assert!(result.scale > 0.0, "Scale should be positive");
 
         // Center pixel should be inside (> 128 with standard MSDF convention)
-        let center = bitmap.get_channel(16, 16, 0);
+        let center = result.bitmap.get_channel(16, 16, 0);
         assert!(center > 128, "Center should be inside (>128), got {}", center);
     }
 
@@ -331,14 +404,14 @@ mod tests {
             .with_range(4.0)
             .with_format(DistanceFieldFormat::Msdf);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
-        assert_eq!(bitmap.channels(), 3);
+        assert_eq!(result.bitmap.channels(), 3);
 
         // All three channels should have values
-        let r = bitmap.get_channel(16, 16, 0);
-        let g = bitmap.get_channel(16, 16, 1);
-        let b = bitmap.get_channel(16, 16, 2);
+        let r = result.bitmap.get_channel(16, 16, 0);
+        let g = result.bitmap.get_channel(16, 16, 1);
+        let b = result.bitmap.get_channel(16, 16, 2);
 
         // Median should indicate "inside" (> 128 with standard MSDF convention)
         let m = median_u8(r, g, b);
@@ -353,13 +426,33 @@ mod tests {
             .with_range(4.0)
             .with_format(DistanceFieldFormat::Mtsdf);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
-        assert_eq!(bitmap.channels(), 4);
+        assert_eq!(result.bitmap.channels(), 4);
 
         // Alpha channel should be true SDF (> 128 inside with standard convention)
-        let alpha = bitmap.get_channel(16, 16, 3);
+        let alpha = result.bitmap.get_channel(16, 16, 3);
         assert!(alpha > 128, "True SDF at center should indicate inside (>128), got {}", alpha);
+    }
+
+    #[test]
+    fn test_generated_bitmap_transform() {
+        let generator = MsdfGenerator::new();
+        let mut shape = make_square_shape(); // 10x10 square at origin
+        let config = MsdfConfig::new(64, 64).with_range(4.0);
+
+        let result = generator.generate(&mut shape, &config);
+
+        // The shape is 10x10 starting at (0,0)
+        // With range=4, available space is 64-8=56 pixels
+        // Scale should be 56/10 = 5.6
+        assert!((result.scale - 5.6).abs() < 0.1, "Scale should be ~5.6, got {}", result.scale);
+
+        // Translation should center the scaled shape
+        // Scaled shape is 56x56, centered in 64x64 means 4px offset
+        // Plus we need to account for shape starting at (0,0)
+        assert!(result.translate_x > 0.0, "translate_x should be positive for centering");
+        assert!(result.translate_y > 0.0, "translate_y should be positive for centering");
     }
 
     #[test]

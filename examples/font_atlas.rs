@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_range(4.0)
             .with_format(format);
 
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
         // Allocate space in atlas
         let region = match atlas.allocate(glyph_size, glyph_size) {
@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         // Insert bitmap data
-        atlas.insert(&region, bitmap.data())?;
+        atlas.insert(&region, result.bitmap.data())?;
         generated += 1;
     }
 

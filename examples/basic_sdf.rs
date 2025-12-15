@@ -36,10 +36,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate the SDF
     let generator = MsdfGenerator::new();
-    let bitmap = generator.generate(&mut shape, &config);
+    let result = generator.generate(&mut shape, &config);
 
     println!("Generated {}x{} SDF with {} channel(s)",
-             bitmap.width(), bitmap.height(), bitmap.channels());
+             result.bitmap.width(), result.bitmap.height(), result.bitmap.channels());
+    println!("Transform: scale={:.2}, translate=({:.2}, {:.2})",
+             result.scale, result.translate_x, result.translate_y);
 
     // Save as PNG (requires image feature)
     #[cfg(feature = "image")]
@@ -47,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use image::{ImageBuffer, Luma};
 
         let img: ImageBuffer<Luma<u8>, _> =
-            ImageBuffer::from_raw(bitmap.width(), bitmap.height(), bitmap.data().to_vec())
+            ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
                 .ok_or("Failed to create image buffer")?;
 
         std::fs::create_dir_all("output")?;

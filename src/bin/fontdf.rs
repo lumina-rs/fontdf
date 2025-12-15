@@ -127,7 +127,7 @@ fn run() -> Result<()> {
             .with_format(format);
 
         // Generate distance field
-        let bitmap = generator.generate(&mut shape, &config);
+        let result = generator.generate(&mut shape, &config);
 
         // Allocate region in atlas
         let region = match atlas.allocate(args.size, args.size) {
@@ -139,7 +139,7 @@ fn run() -> Result<()> {
         };
 
         // Insert into atlas
-        atlas.insert(&region, bitmap.data())?;
+        atlas.insert(&region, result.bitmap.data())?;
 
         // Record glyph data
         glyphs.push(GlyphData {

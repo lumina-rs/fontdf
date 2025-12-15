@@ -11,6 +11,6 @@ mod bitmap;
 mod config;
 
 pub use edge_coloring::{color_edges, DEFAULT_ANGLE_THRESHOLD};
-pub use generator::{MsdfGenerator, median, median_u8};
+pub use generator::{GeneratedBitmap, MsdfGenerator, median, median_u8};
 pub use bitmap::Bitmap;
 pub use config::{DistanceFieldFormat, MsdfConfig};

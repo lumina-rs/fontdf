@@ -32,10 +32,12 @@
 //!
 //! // Generate MSDF from a shape (obtained from font or constructed manually)
 //! let config = MsdfConfig::default();
-//! let bitmap = generator.generate(&shape, &config);
+//! let result = generator.generate(&mut shape, &config);
 //!
-//! // Use the raw pixel data
-//! let pixels: &[u8] = bitmap.data();
+//! // Use the bitmap and transform data
+//! let pixels: &[u8] = result.bitmap.data();
+//! let scale = result.scale;
+//! let origin_x = result.translate_x;
 //! ```
 //!
 //! ## Features
@@ -76,7 +78,7 @@ pub use crate::error::{Error, Result};
 
 // Re-export core types at crate root
 pub use crate::core::{
-    Bitmap, DistanceFieldFormat, MsdfConfig, MsdfGenerator,
+    Bitmap, DistanceFieldFormat, GeneratedBitmap, MsdfConfig, MsdfGenerator,
 };
 
 pub use crate::math::{

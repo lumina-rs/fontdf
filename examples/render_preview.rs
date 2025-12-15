@@ -34,17 +34,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_format(DistanceFieldFormat::Msdf);
 
     let generator = MsdfGenerator::new();
-    let bitmap = generator.generate(&mut shape, &config);
+    let result = generator.generate(&mut shape, &config);
 
-    println!("Generated {}x{} MSDF", bitmap.width(), bitmap.height());
+    println!("Generated {}x{} MSDF", result.bitmap.width(), result.bitmap.height());
 
     // Create output directory
     std::fs::create_dir_all("output")?;
 
     // Render the MSDF at different resolutions
-    render_at_scale(&bitmap, 1.0, "output/render_preview_1x.png")?;
-    render_at_scale(&bitmap, 2.0, "output/render_preview_2x.png")?;
-    render_at_scale(&bitmap, 4.0, "output/render_preview_4x.png")?;
+    render_at_scale(&result.bitmap, 1.0, "output/render_preview_1x.png")?;
+    render_at_scale(&result.bitmap, 2.0, "output/render_preview_2x.png")?;
+    render_at_scale(&result.bitmap, 4.0, "output/render_preview_4x.png")?;
 
     // Also save the raw MSDF
     #[cfg(feature = "image")]
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use image::{ImageBuffer, Rgb};
 
         let img: ImageBuffer<Rgb<u8>, _> =
-            ImageBuffer::from_raw(bitmap.width(), bitmap.height(), bitmap.data().to_vec())
+            ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
                 .ok_or("Failed to create image buffer")?;
 
         img.save("output/render_preview_msdf.png")?;

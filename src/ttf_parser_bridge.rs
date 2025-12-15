@@ -19,7 +19,11 @@
 //!
 //! let generator = MsdfGenerator::new();
 //! let config = MsdfConfig::new(48, 48);
-//! let bitmap = generator.generate(&mut shape, &config);
+//! let result = generator.generate(&mut shape, &config);
+//!
+//! // Access the bitmap and transform
+//! let bitmap = result.bitmap;
+//! let origin_x = result.translate_x;
 //! ```
 
 use crate::math::{Contour, Point2, Shape, EdgeSegment};
