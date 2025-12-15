@@ -9,14 +9,14 @@
 //! ```
 
 use std::fs;
-use std::io::Write;
 use std::process::ExitCode;
 
-use fontdf::atlas::{AtlasRegion, SimpleAtlas};
+use fontdf::atlas::{AtlasDataBuilder, GlyphData, SimpleAtlas};
 use fontdf::cli::Args;
 use fontdf::core::{MsdfConfig, MsdfGenerator};
 use fontdf::error::{Error, Result};
-use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::ttf_parser_bridge::{FontFace, TtfShape};
+use ttf_parser::GlyphId;
 
 fn main() -> ExitCode {
     match run() {
@@ -45,6 +45,10 @@ fn run() -> Result<()> {
     let face = ttf_parser::Face::parse(&font_data, 0)
         .map_err(|e| Error::font_parse_with_path(&args.font, e.to_string()))?;
 
+    // Get font metrics via FontFace wrapper
+    let font_face = FontFace::new(&face);
+    let font_metrics = font_face.metrics();
+
     // Get characters to render
     let chars = args.characters();
 
@@ -61,50 +65,55 @@ fn run() -> Result<()> {
     // Create generator
     let generator = MsdfGenerator::new();
 
-    // Track glyph metadata
-    let mut glyph_metadata: Vec<GlyphInfo> = Vec::new();
+    // Track glyph data and glyph IDs (for kerning extraction)
+    let mut glyphs: Vec<GlyphData> = Vec::new();
+    let mut glyph_ids: Vec<GlyphId> = Vec::new();
     let mut skipped = 0;
+
+    let scale = args.size as f32 / face.units_per_em() as f32;
 
     // Generate each glyph
     for c in &chars {
-        // Skip whitespace characters that have no outline
+        // Skip whitespace characters that have no outline (except space)
         if c.is_whitespace() && *c != ' ' {
             continue;
         }
 
+        // Get glyph ID
+        let glyph_id = match face.glyph_index(*c) {
+            Some(id) => id,
+            None => continue,
+        };
+
         // Get glyph shape
-        let ttf_shape = match TtfShape::from_char(&face, *c) {
+        let ttf_shape = match TtfShape::from_glyph(&face, glyph_id) {
             Some(s) => s,
             None => {
                 // Space and other characters without outlines
                 if *c == ' ' {
-                    // Record space with advance but no region
-                    let advance = face
-                        .glyph_index(*c)
-                        .and_then(|id| face.glyph_hor_advance(id))
-                        .unwrap_or(0);
-                    let advance_scaled =
-                        (advance as f32 / face.units_per_em() as f32) * args.size as f32;
+                    let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0);
+                    let advance_scaled = advance as f32 * scale;
 
-                    glyph_metadata.push(GlyphInfo {
-                        character: *c,
+                    glyphs.push(GlyphData {
+                        codepoint: *c as u32,
+                        character: c.to_string(),
+                        glyph_id: glyph_id.0,
                         region: None,
                         advance: advance_scaled,
                         bearing_x: 0.0,
                         bearing_y: 0.0,
                     });
+                    glyph_ids.push(glyph_id);
                 }
                 continue;
             }
         };
 
         // Get metrics
-        let glyph_id = face.glyph_index(*c).unwrap();
         let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0);
         let bearing_x = face.glyph_hor_side_bearing(glyph_id).unwrap_or(0);
         let bbox = face.glyph_bounding_box(glyph_id);
 
-        let scale = args.size as f32 / face.units_per_em() as f32;
         let advance_scaled = advance as f32 * scale;
         let bearing_x_scaled = bearing_x as f32 * scale;
         let bearing_y_scaled = bbox.map(|b| b.y_max as f32 * scale).unwrap_or(0.0);
@@ -132,14 +141,17 @@ fn run() -> Result<()> {
         // Insert into atlas
         atlas.insert(&region, bitmap.data())?;
 
-        // Record metadata
-        glyph_metadata.push(GlyphInfo {
-            character: *c,
-            region: Some(region),
+        // Record glyph data
+        glyphs.push(GlyphData {
+            codepoint: *c as u32,
+            character: c.to_string(),
+            glyph_id: glyph_id.0,
+            region: Some(region.to_data(args.width, args.height)),
             advance: advance_scaled,
             bearing_x: bearing_x_scaled,
             bearing_y: bearing_y_scaled,
         });
+        glyph_ids.push(glyph_id);
     }
 
     if skipped > 0 {
@@ -151,7 +163,7 @@ fn run() -> Result<()> {
 
     eprintln!(
         "Generated {} glyphs, saving to '{}'",
-        glyph_metadata.len(),
+        glyphs.len(),
         args.output.display()
     );
 
@@ -160,15 +172,45 @@ fn run() -> Result<()> {
 
     // Save metadata if requested
     if let Some(metadata_path) = &args.metadata {
-        let metadata = AtlasMetadata {
-            atlas_width: args.width,
-            atlas_height: args.height,
-            glyph_size: args.size,
-            range: args.range,
-            format: args.format.clone(),
-            glyphs: glyph_metadata,
-        };
-        save_metadata(&metadata, metadata_path)?;
+        // Build atlas data
+        let mut builder = AtlasDataBuilder::new(
+            args.width,
+            args.height,
+            args.size,
+            args.range,
+            &args.format,
+        )
+        .font_metrics(font_metrics)
+        .add_glyphs(glyphs);
+
+        // Extract kerning if requested
+        if args.include_kerning {
+            eprintln!("Extracting kerning pairs...");
+            // Deduplicate glyph IDs before kerning extraction
+            let unique_glyph_ids: Vec<GlyphId> = {
+                let mut seen = std::collections::HashSet::new();
+                glyph_ids
+                    .iter()
+                    .filter(|id| seen.insert(id.0))
+                    .copied()
+                    .collect()
+            };
+            let kerning_pairs = font_face.kerning_pairs_for(&unique_glyph_ids);
+            if !kerning_pairs.is_empty() {
+                eprintln!("Found {} kerning pairs", kerning_pairs.len());
+                builder = builder.kerning(kerning_pairs);
+            } else {
+                eprintln!("No kerning pairs found for this glyph set");
+            }
+        }
+
+        let atlas_data = builder.build();
+
+        // Write JSON
+        let json = atlas_data.to_json_pretty()?;
+        fs::write(metadata_path, &json)
+            .map_err(|e| Error::output_write(metadata_path.clone(), e))?;
+
         eprintln!("Metadata saved to '{}'", metadata_path.display());
     }
 
@@ -212,97 +254,3 @@ fn save_atlas_png(
     Ok(())
 }
 
-/// Glyph information for metadata output.
-#[derive(Debug)]
-struct GlyphInfo {
-    character: char,
-    region: Option<AtlasRegion>,
-    advance: f32,
-    bearing_x: f32,
-    bearing_y: f32,
-}
-
-/// Atlas metadata for JSON output.
-#[derive(Debug)]
-struct AtlasMetadata {
-    atlas_width: u32,
-    atlas_height: u32,
-    glyph_size: u32,
-    range: f32,
-    format: String,
-    glyphs: Vec<GlyphInfo>,
-}
-
-/// Save metadata as JSON (Bevy-compatible format).
-fn save_metadata(metadata: &AtlasMetadata, path: &std::path::Path) -> Result<()> {
-    let mut file =
-        fs::File::create(path).map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-
-    // Write JSON manually to avoid serde dependency
-    writeln!(file, "{{").map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "  \"atlas_width\": {},", metadata.atlas_width)
-        .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "  \"atlas_height\": {},", metadata.atlas_height)
-        .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "  \"glyph_size\": {},", metadata.glyph_size)
-        .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "  \"range\": {},", metadata.range)
-        .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "  \"format\": \"{}\",", metadata.format)
-        .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "  \"glyphs\": [").map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-
-    for (i, glyph) in metadata.glyphs.iter().enumerate() {
-        let comma = if i < metadata.glyphs.len() - 1 {
-            ","
-        } else {
-            ""
-        };
-
-        // Escape special characters in JSON
-        let char_str = match glyph.character {
-            '"' => "\\\"".to_string(),
-            '\\' => "\\\\".to_string(),
-            '\n' => "\\n".to_string(),
-            '\r' => "\\r".to_string(),
-            '\t' => "\\t".to_string(),
-            c if c.is_control() => format!("\\u{:04x}", c as u32),
-            c => c.to_string(),
-        };
-
-        if let Some(ref region) = glyph.region {
-            let uvs = region.uvs(metadata.atlas_width, metadata.atlas_height);
-            writeln!(
-                file,
-                "    {{ \"char\": \"{}\", \"x\": {}, \"y\": {}, \"width\": {}, \"height\": {}, \"uv\": [{}, {}, {}, {}], \"advance\": {:.2}, \"bearing_x\": {:.2}, \"bearing_y\": {:.2} }}{}",
-                char_str,
-                region.x,
-                region.y,
-                region.width,
-                region.height,
-                uvs[0],
-                uvs[1],
-                uvs[2],
-                uvs[3],
-                glyph.advance,
-                glyph.bearing_x,
-                glyph.bearing_y,
-                comma
-            )
-            .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-        } else {
-            // Space or other characters without visual representation
-            writeln!(
-                file,
-                "    {{ \"char\": \"{}\", \"advance\": {:.2} }}{}",
-                char_str, glyph.advance, comma
-            )
-            .map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-        }
-    }
-
-    writeln!(file, "  ]").map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-    writeln!(file, "}}").map_err(|e| Error::output_write(path.to_path_buf(), e))?;
-
-    Ok(())
-}

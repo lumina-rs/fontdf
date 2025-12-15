@@ -76,6 +76,17 @@ pub enum Error {
     ShapeValidation {
         source: crate::math::ShapeError,
     },
+
+    /// Serialization failed.
+    #[cfg(feature = "serde")]
+    Serialization {
+        message: String,
+    },
+
+    /// Invalid argument provided.
+    InvalidArgument {
+        message: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -134,6 +145,13 @@ impl fmt::Display for Error {
             }
             Error::ShapeValidation { source } => {
                 write!(f, "shape validation failed: {}", source)
+            }
+            #[cfg(feature = "serde")]
+            Error::Serialization { message } => {
+                write!(f, "serialization failed: {}", message)
+            }
+            Error::InvalidArgument { message } => {
+                write!(f, "invalid argument: {}", message)
             }
         }
     }
@@ -262,6 +280,21 @@ impl Error {
         Error::Image {
             message: message.into(),
             source: Some(source),
+        }
+    }
+
+    /// Create a serialization error.
+    #[cfg(feature = "serde")]
+    pub fn serialization(message: impl Into<String>) -> Self {
+        Error::Serialization {
+            message: message.into(),
+        }
+    }
+
+    /// Create an invalid argument error.
+    pub fn invalid_argument(message: impl Into<String>) -> Self {
+        Error::InvalidArgument {
+            message: message.into(),
         }
     }
 }

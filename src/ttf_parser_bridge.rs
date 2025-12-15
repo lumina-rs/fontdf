@@ -24,6 +24,7 @@
 
 use crate::math::{Contour, Point2, Shape, EdgeSegment};
 use crate::math::segment::{LineSegment, QuadraticSegment, CubicSegment};
+use crate::metrics::{FontMetrics, KerningPair, LineMetrics};
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 /// A shape extracted from a ttf-parser font glyph.
@@ -289,8 +290,249 @@ pub fn get_glyph_metrics(face: &Face, glyph_id: GlyphId) -> Option<GlyphMetrics>
     })
 }
 
+/// A wrapper around ttf-parser's Face providing font-level metrics and kerning.
+///
+/// This provides convenient access to font metrics and kerning data without
+/// needing to understand the underlying OpenType table structures.
+///
+/// # Example
+///
+/// ```ignore
+/// use fontdf::ttf_parser_bridge::FontFace;
+/// use ttf_parser::Face;
+///
+/// let font_data = std::fs::read("font.ttf")?;
+/// let face = Face::parse(&font_data, 0)?;
+/// let font_face = FontFace::new(&face);
+///
+/// let metrics = font_face.metrics();
+/// println!("Ascender: {}", metrics.ascender);
+///
+/// if let Some(kern) = font_face.kerning_for_chars('A', 'V') {
+///     println!("AV kerning: {}", kern);
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct FontFace<'a> {
+    face: &'a Face<'a>,
+}
+
+impl<'a> FontFace<'a> {
+    /// Create a new FontFace wrapper.
+    pub fn new(face: &'a Face<'a>) -> Self {
+        Self { face }
+    }
+
+    /// Get the underlying ttf-parser Face.
+    pub fn face(&self) -> &Face<'a> {
+        self.face
+    }
+
+    /// Get font-level metrics.
+    pub fn metrics(&self) -> FontMetrics {
+        let underline = self.face.underline_metrics().map(|m| LineMetrics {
+            position: m.position,
+            thickness: m.thickness,
+        });
+
+        let strikeout = self.face.strikeout_metrics().map(|m| LineMetrics {
+            position: m.position,
+            thickness: m.thickness,
+        });
+
+        FontMetrics {
+            units_per_em: self.face.units_per_em(),
+            ascender: self.face.ascender(),
+            descender: self.face.descender(),
+            line_gap: self.face.line_gap(),
+            cap_height: self.face.capital_height(),
+            x_height: self.face.x_height(),
+            underline,
+            strikeout,
+        }
+    }
+
+    /// Get kerning between two glyphs.
+    ///
+    /// This checks both the `kern` table (simple kerning) and `GPOS` table
+    /// (advanced OpenType kerning). The `kern` table is checked first.
+    ///
+    /// Returns `None` if no kerning data exists for this pair.
+    pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i16> {
+        // Try kern table first (simpler, faster)
+        if let Some(value) = self.kern_table_kerning(left, right) {
+            return Some(value);
+        }
+
+        // Fall back to GPOS
+        self.gpos_kerning(left, right)
+    }
+
+    /// Get kerning between two characters.
+    ///
+    /// Returns `None` if either character is not in the font or no kerning exists.
+    pub fn kerning_for_chars(&self, left: char, right: char) -> Option<i16> {
+        let left_id = self.face.glyph_index(left)?;
+        let right_id = self.face.glyph_index(right)?;
+        self.kerning(left_id, right_id)
+    }
+
+    /// Get kerning from the `kern` table only.
+    pub fn kern_table_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i16> {
+        let kern_table = self.face.tables().kern?;
+
+        for subtable in kern_table.subtables {
+            if !subtable.horizontal {
+                continue;
+            }
+            if let Some(value) = subtable.glyphs_kerning(left, right) {
+                return Some(value);
+            }
+        }
+
+        None
+    }
+
+    /// Get kerning from the `GPOS` table only.
+    ///
+    /// This extracts simple pair adjustments from GPOS. More complex
+    /// contextual kerning rules are not supported.
+    ///
+    /// Note: GPOS kerning requires iterating through lookup tables which
+    /// can be complex. This implementation handles Format 1 and Format 2
+    /// pair adjustment subtables.
+    pub fn gpos_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i16> {
+        use ttf_parser::gpos::PositioningSubtable;
+
+        let gpos = self.face.tables().gpos.as_ref()?;
+
+        // Iterate through all lookups looking for pair adjustment (type 2)
+        for lookup in gpos.lookups {
+            for subtable in lookup.subtables.into_iter() {
+                match subtable {
+                    PositioningSubtable::Pair(pair_adj) => {
+                        if let Some(value) = self.extract_gpos_pair_kerning(&pair_adj, left, right) {
+                            return Some(value);
+                        }
+                    }
+                    _ => continue,
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Extract kerning from a GPOS pair adjustment subtable.
+    fn extract_gpos_pair_kerning(
+        &self,
+        pair_adj: &ttf_parser::gpos::PairAdjustment,
+        left: GlyphId,
+        right: GlyphId,
+    ) -> Option<i16> {
+        use ttf_parser::gpos::PairAdjustment;
+
+        match pair_adj {
+            PairAdjustment::Format1 { coverage, sets } => {
+                // Format 1: Specific glyph pairs
+                let left_idx = coverage.get(left)?;
+                let pair_set = sets.get(left_idx)?;
+                let (record1, _record2) = pair_set.get(right)?;
+                // x_advance is the kerning adjustment
+                Some(record1.x_advance)
+            }
+            PairAdjustment::Format2 { coverage, classes, matrix } => {
+                // Format 2: Class-based pairs
+                coverage.get(left)?; // Check left glyph is covered
+                let (class1_def, class2_def) = classes;
+                let class1 = class1_def.get(left);
+                let class2 = class2_def.get(right);
+                let (record1, _record2) = matrix.get((class1, class2))?;
+                Some(record1.x_advance)
+            }
+        }
+    }
+
+    /// Extract all kerning pairs from the font.
+    ///
+    /// This can return a large number of pairs for some fonts.
+    /// Consider using `kerning_pairs_for` to filter to specific glyphs.
+    pub fn kerning_pairs(&self) -> Vec<KerningPair> {
+        let mut pairs = Vec::new();
+
+        // Extract from kern table
+        if let Some(kern_table) = self.face.tables().kern {
+            for subtable in kern_table.subtables {
+                if !subtable.horizontal {
+                    continue;
+                }
+                self.extract_kern_table_pairs(&subtable, &mut pairs);
+            }
+        }
+
+        // Extract from GPOS (this is more complex and may have duplicates)
+        // For now we skip GPOS bulk extraction as it's much more complex
+        // and kern table + direct queries cover most use cases
+
+        pairs
+    }
+
+    /// Extract kerning pairs for a specific set of glyphs.
+    ///
+    /// Only returns pairs where both glyphs are in the provided set.
+    pub fn kerning_pairs_for(&self, glyph_ids: &[GlyphId]) -> Vec<KerningPair> {
+        let mut pairs = Vec::new();
+
+        // For smaller glyph sets, just query all combinations
+        if glyph_ids.len() <= 200 {
+            for &left in glyph_ids {
+                for &right in glyph_ids {
+                    if let Some(value) = self.kerning(left, right) {
+                        if value != 0 {
+                            pairs.push(KerningPair::new(left.0, right.0, value));
+                        }
+                    }
+                }
+            }
+        } else {
+            // For larger sets, extract all pairs and filter
+            let glyph_set: std::collections::HashSet<u16> =
+                glyph_ids.iter().map(|g| g.0).collect();
+            let all_pairs = self.kerning_pairs();
+            pairs = all_pairs
+                .into_iter()
+                .filter(|p| glyph_set.contains(&p.left) && glyph_set.contains(&p.right))
+                .collect();
+        }
+
+        pairs
+    }
+
+    /// Extract pairs from a kern subtable.
+    fn extract_kern_table_pairs(
+        &self,
+        subtable: &ttf_parser::kern::Subtable,
+        pairs: &mut Vec<KerningPair>,
+    ) {
+        use ttf_parser::kern::Format;
+
+        match subtable.format {
+            Format::Format0(format0) => {
+                for pair in format0.pairs {
+                    if pair.value != 0 {
+                        pairs.push(KerningPair::new(pair.left().0, pair.right().0, pair.value));
+                    }
+                }
+            }
+            // Format 2 and 3 are less common and more complex
+            // They're typically used for state machine kerning
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    // Tests would require a font file, which we don't have in the test environment
-    // These would be integration tests with actual font files
+    // Unit tests for FontFace require font files
+    // See tests/integration.rs for tests with real fonts
 }

@@ -54,6 +54,10 @@ pub struct Args {
     /// Output metadata JSON file path (optional)
     #[arg(long)]
     pub metadata: Option<PathBuf>,
+
+    /// Include kerning pairs in metadata output
+    #[arg(long, default_value = "false")]
+    pub include_kerning: bool,
 }
 
 impl Args {

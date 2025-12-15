@@ -45,6 +45,7 @@
 //! - `image` - PNG export via the image crate
 //! - `atlas` - Simple atlas packing utilities
 //! - `rayon` - Parallel batch generation
+//! - `serde` - JSON serialization for metrics and atlas data
 //! - `cli` - Command-line tool for atlas generation
 
 #![warn(missing_docs)]
@@ -53,6 +54,7 @@
 pub mod error;
 pub mod math;
 pub mod core;
+pub mod metrics;
 
 #[cfg(feature = "swash")]
 pub mod swash_bridge;
@@ -62,6 +64,9 @@ pub mod ttf_parser_bridge;
 
 #[cfg(feature = "atlas")]
 pub mod atlas;
+
+#[cfg(feature = "atlas")]
+pub use atlas::{AtlasData, AtlasDataBuilder, AtlasRegion, AtlasRegionData, GlyphData, SimpleAtlas};
 
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -79,9 +84,13 @@ pub use crate::math::{
     Point2, Rect, Shape, ShapeError, SignedDistance, Winding,
 };
 
+pub use crate::metrics::{
+    FontMetrics, KerningPair, LineMetrics, ScaledFontMetrics, ScaledLineMetrics,
+};
+
 // Re-export font bridge types
 #[cfg(feature = "swash")]
 pub use swash_bridge::SwashShape;
 
 #[cfg(feature = "ttf-parser")]
-pub use ttf_parser_bridge::TtfShape;
+pub use ttf_parser_bridge::{FontFace, TtfShape};

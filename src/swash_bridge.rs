@@ -24,6 +24,7 @@
 
 use crate::math::{Contour, Point2, Shape, EdgeSegment};
 use crate::math::segment::{LineSegment, QuadraticSegment, CubicSegment};
+use crate::metrics::{FontMetrics, LineMetrics};
 use swash::{FontRef, GlyphId};
 use swash::scale::ScaleContext;
 use swash::zeno::{PathData, Command};
@@ -127,6 +128,69 @@ impl SwashShape {
 impl From<SwashShape> for Shape {
     fn from(swash_shape: SwashShape) -> Self {
         swash_shape.into_shape()
+    }
+}
+
+impl FontMetrics {
+    /// Extract font metrics from a swash FontRef.
+    ///
+    /// This provides parity with `FontFace::metrics()` from the ttf-parser bridge.
+    ///
+    /// Note: swash handles kerning through shaping, not direct table access.
+    /// For kerning data, use the ttf-parser bridge with `FontFace::kerning()`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// use fontdf::metrics::FontMetrics;
+    /// use swash::FontRef;
+    ///
+    /// let font_data = std::fs::read("font.ttf")?;
+    /// let font = FontRef::from_index(&font_data, 0).unwrap();
+    /// let metrics = FontMetrics::from_swash(&font);
+    /// ```
+    pub fn from_swash(font: &FontRef) -> Self {
+        let metrics = font.metrics(&[]);
+
+        // swash provides underline/strikeout via metrics
+        let underline = if metrics.underline_offset != 0.0 || metrics.stroke_size != 0.0 {
+            Some(LineMetrics {
+                position: metrics.underline_offset as i16,
+                thickness: metrics.stroke_size as i16,
+            })
+        } else {
+            None
+        };
+
+        let strikeout = if metrics.strikeout_offset != 0.0 || metrics.stroke_size != 0.0 {
+            Some(LineMetrics {
+                position: metrics.strikeout_offset as i16,
+                thickness: metrics.stroke_size as i16,
+            })
+        } else {
+            None
+        };
+
+        Self {
+            units_per_em: metrics.units_per_em,
+            ascender: metrics.ascent as i16,
+            // swash returns descent as positive, but our convention (matching ttf-parser)
+            // is that descender is negative for distance below the baseline
+            descender: -(metrics.descent as i16),
+            line_gap: metrics.leading as i16,
+            cap_height: if metrics.cap_height != 0.0 {
+                Some(metrics.cap_height as i16)
+            } else {
+                None
+            },
+            x_height: if metrics.x_height != 0.0 {
+                Some(metrics.x_height as i16)
+            } else {
+                None
+            },
+            underline,
+            strikeout,
+        }
     }
 }
 
