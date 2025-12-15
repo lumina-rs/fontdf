@@ -13,7 +13,9 @@ pub struct Bitmap {
     width: u32,
     /// Height in pixels
     height: u32,
-    /// Pixel data (row-major, bottom-to-top)
+    /// Pixel data in row-major order.
+    /// Row 0 is at the TOP of the image (standard image format convention).
+    /// The Y-flip from font coordinates happens during generation, not storage.
     data: Vec<u8>,
     /// Distance field format
     format: DistanceFieldFormat,

@@ -1,4 +1,19 @@
 //! MSDF/SDF generation core algorithm.
+//!
+//! # Coordinate Systems
+//!
+//! This module handles the conversion between two different coordinate systems:
+//!
+//! - **TrueType/Font coordinates (Y-up)**: Font glyphs use a coordinate system where
+//!   the Y-axis points upward. The baseline is at Y=0, ascenders go up (positive Y),
+//!   and descenders go down (negative Y).
+//!
+//! - **Image/Bitmap coordinates (Y-down)**: Standard image formats (PNG, etc.) use a
+//!   coordinate system where row 0 is at the top of the image and Y increases downward.
+//!
+//! During SDF generation, we flip the Y-axis so that the output bitmap can be saved
+//! directly to standard image formats without appearing upside-down. This is done by
+//! mapping bitmap row `y` to font coordinate `(height - 1 - y)`.
 
 use crate::error::Result;
 use crate::math::{Point2, Shape, SignedDistance};
@@ -91,9 +106,19 @@ impl MsdfGenerator {
 
         for y in 0..config.height {
             for x in 0..config.width {
-                // Convert pixel coordinates to shape coordinates
+                // Convert bitmap pixel (x, y) to shape/font coordinates (px, py).
+                //
+                // The Y-axis is flipped here: bitmap row 0 corresponds to the TOP of the
+                // glyph (highest Y in font coordinates), and bitmap row (height-1)
+                // corresponds to the BOTTOM (lowest Y in font coordinates).
+                //
+                // Without this flip, the output would appear upside-down when saved to
+                // standard image formats like PNG, which expect row 0 at the top.
+                //
+                // The +0.5 offset samples at pixel centers rather than corners.
                 let px = (x as f32 + 0.5 - translate_x) * inv_scale;
-                let py = (y as f32 + 0.5 - translate_y) * inv_scale;
+                let flipped_y = config.height - 1 - y;
+                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
                 let point = Point2::new(px, py);
 
                 // Compute minimum signed distance to any edge
@@ -125,9 +150,11 @@ impl MsdfGenerator {
 
         for y in 0..config.height {
             for x in 0..config.width {
-                // Convert pixel coordinates to shape coordinates
+                // Convert bitmap pixel to shape coordinates (see generate_sdf for detailed explanation)
+                // Y is flipped to convert from image coordinates (Y-down) to font coordinates (Y-up)
                 let px = (x as f32 + 0.5 - translate_x) * inv_scale;
-                let py = (y as f32 + 0.5 - translate_y) * inv_scale;
+                let flipped_y = config.height - 1 - y;
+                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
                 let point = Point2::new(px, py);
 
                 // Compute signed distance for each color channel
@@ -159,9 +186,11 @@ impl MsdfGenerator {
 
         for y in 0..config.height {
             for x in 0..config.width {
-                // Convert pixel coordinates to shape coordinates
+                // Convert bitmap pixel to shape coordinates (see generate_sdf for detailed explanation)
+                // Y is flipped to convert from image coordinates (Y-down) to font coordinates (Y-up)
                 let px = (x as f32 + 0.5 - translate_x) * inv_scale;
-                let py = (y as f32 + 0.5 - translate_y) * inv_scale;
+                let flipped_y = config.height - 1 - y;
+                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
                 let point = Point2::new(px, py);
 
                 // Compute signed distance for each color channel
