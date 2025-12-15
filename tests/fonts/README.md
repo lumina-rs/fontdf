@@ -10,11 +10,29 @@ Run the download script:
 ./scripts/download-test-fonts.sh
 ```
 
-Or download manually:
+## Included fonts
 
-- **JetBrains Mono**: https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf
-- **Inter**: https://github.com/rsms/inter/raw/master/docs/font-files/Inter-Regular.ttf
+### TTF (TrueType outlines - quadratic Bézier curves)
+- **JetBrains Mono** - Monospace font with sharp corners, good test case
+- **Inter** - Popular UI font
+
+### OTF with CFF outlines (PostScript/cubic Bézier curves)
+These are important for macOS system font compatibility:
+- **Source Code Pro** - Adobe's monospace font
+- **Source Sans 3** - Adobe's sans-serif font
+- **Source Serif 4** - Adobe's serif font
+
+## Manual download
+
+TTF fonts:
+- https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf
+- https://github.com/rsms/inter/raw/master/docs/font-files/Inter-Regular.ttf
+
+OTF/CFF fonts:
+- https://github.com/adobe-fonts/source-code-pro/raw/release/OTF/SourceCodePro-Regular.otf
+- https://github.com/adobe-fonts/source-sans/raw/release/OTF/SourceSans3-Regular.otf
+- https://github.com/adobe-fonts/source-serif/raw/release/OTF/SourceSerif4-Regular.otf
 
 ## Bring your own fonts
 
-You can also copy any TTF font to this directory for testing. The examples look for fonts in this location.
+You can also copy any TTF or OTF font to this directory for testing.
