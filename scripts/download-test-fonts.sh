@@ -54,6 +54,18 @@ if [ ! -f "$FONTS_DIR/SourceSerif4-Regular.otf" ]; then
         "https://github.com/adobe-fonts/source-serif/raw/release/OTF/SourceSerif4-Regular.otf"
 fi
 
+# =============================================================================
+# CJK fonts (Chinese, Japanese, Korean support)
+# =============================================================================
+
+# Noto Sans JP - Google's open source CJK font (OTF with CFF outlines)
+# Supports Japanese, Chinese, and Korean characters
+if [ ! -f "$FONTS_DIR/NotoSansJP-Regular.otf" ]; then
+    echo "  Downloading Noto Sans JP (OTF/CFF, CJK support)..."
+    curl -sL -o "$FONTS_DIR/NotoSansJP-Regular.otf" \
+        "https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf"
+fi
+
 echo ""
 echo "Done! Fonts downloaded to $FONTS_DIR/"
 echo ""
@@ -62,3 +74,6 @@ ls -la "$FONTS_DIR"/*.ttf 2>/dev/null || echo "  None"
 echo ""
 echo "OTF fonts (CFF outlines):"
 ls -la "$FONTS_DIR"/*.otf 2>/dev/null || echo "  None"
+echo ""
+echo "CJK fonts:"
+ls -la "$FONTS_DIR"/NotoSans*.otf 2>/dev/null || echo "  None"
