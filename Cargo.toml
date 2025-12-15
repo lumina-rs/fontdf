@@ -1,0 +1,57 @@
+[package]
+name = "fontdf"
+version = "0.1.0"
+edition = "2021"
+authors = ["fenwyk"]
+description = "Pure Rust MSDF/SDF/MTSDF font distance field generator"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/example/fontdf"
+keywords = ["msdf", "sdf", "font", "distance-field", "text-rendering"]
+categories = ["graphics", "rendering", "game-development"]
+rust-version = "1.70"
+
+[features]
+default = []
+
+# Font parsing backends
+swash = ["dep:swash"]
+ttf-parser = ["dep:ttf-parser"]
+
+# Output formats
+image = ["dep:image"]
+
+# Atlas generation utilities
+atlas = []
+
+# CLI tool
+cli = ["atlas", "image", "dep:clap"]
+
+# Parallel generation
+rayon = ["dep:rayon"]
+
+[dependencies]
+# Always included - minimal core
+glam = "0.30"
+
+# Optional: Font parsing
+swash = { version = "0.2", optional = true }
+ttf-parser = { version = "0.25", optional = true }
+
+# Optional: Image output
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
+
+# Optional: CLI
+clap = { version = "4", optional = true, features = ["derive"] }
+
+# Optional: Parallelization
+rayon = { version = "1.10", optional = true }
+
+[dev-dependencies]
+approx = "0.5"
+
+[[bin]]
+name = "fontdf"
+required-features = ["cli"]
+
+[profile.release]
+lto = true

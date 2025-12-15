@@ -1,0 +1,83 @@
+//! # fontdf
+//!
+//! Pure Rust MSDF/SDF/MTSDF font distance field generator.
+//!
+//! This crate provides high-quality signed distance field generation for fonts and
+//! arbitrary vector shapes, enabling resolution-independent text rendering with
+//! sharp corners and smooth scaling.
+//!
+//! ## Distance Field Formats
+//!
+//! | Format | Channels | Sharp Corners | Effects Support |
+//! |--------|----------|---------------|-----------------|
+//! | SDF    | 1 (R8)   | No (rounded)  | Basic           |
+//! | MSDF   | 3 (RGB8) | Yes           | Limited         |
+//! | MTSDF  | 4 (RGBA8)| Yes           | Full (outline, glow, shadow) |
+//!
+//! ## Architecture
+//!
+//! The crate is organized in layers:
+//!
+//! 1. **Math primitives** (`math`): Pure geometry types and operations
+//! 2. **Core algorithm** (`core`): MSDF generation, edge coloring
+//! 3. **Font bridges** (optional features): Integration with font parsing crates
+//!
+//! ## Example
+//!
+//! ```ignore
+//! use fontdf::{MsdfGenerator, MsdfConfig, Shape};
+//!
+//! // Create a generator with default settings
+//! let generator = MsdfGenerator::default();
+//!
+//! // Generate MSDF from a shape (obtained from font or constructed manually)
+//! let config = MsdfConfig::default();
+//! let bitmap = generator.generate(&shape, &config);
+//!
+//! // Use the raw pixel data
+//! let pixels: &[u8] = bitmap.data();
+//! ```
+//!
+//! ## Features
+//!
+//! - `swash` - Integration with the swash crate for cosmic-text compatibility
+//! - `ttf-parser` - Lightweight font parsing via ttf-parser
+//! - `image` - PNG export via the image crate
+//! - `atlas` - Simple atlas packing utilities
+//! - `rayon` - Parallel batch generation
+//! - `cli` - Command-line tool for atlas generation
+
+#![warn(missing_docs)]
+#![deny(unsafe_code)]
+
+pub mod math;
+pub mod core;
+
+#[cfg(feature = "swash")]
+pub mod swash_bridge;
+
+#[cfg(feature = "ttf-parser")]
+pub mod ttf_parser_bridge;
+
+#[cfg(feature = "atlas")]
+pub mod atlas;
+
+#[cfg(feature = "cli")]
+pub mod cli;
+
+// Re-export core types at crate root
+pub use crate::core::{
+    Bitmap, DistanceFieldFormat, MsdfConfig, MsdfGenerator,
+};
+
+pub use crate::math::{
+    Contour, CubicSegment, EdgeSegment, LineSegment, QuadraticSegment,
+    Point2, Rect, Shape, SignedDistance, Winding,
+};
+
+// Re-export font bridge types
+#[cfg(feature = "swash")]
+pub use swash_bridge::SwashShape;
+
+#[cfg(feature = "ttf-parser")]
+pub use ttf_parser_bridge::TtfShape;

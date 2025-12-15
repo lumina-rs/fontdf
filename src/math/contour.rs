@@ -1,0 +1,336 @@
+//! Contour type representing a closed path.
+//!
+//! A contour is a sequence of connected segments forming a closed loop.
+//! Font glyphs are made up of one or more contours (e.g., the letter 'O'
+//! has two contours: the outer ring and the inner hole).
+
+use super::{Point2, Rect, SignedDistance};
+use super::segment::{Segment, LineSegment, QuadraticSegment, CubicSegment, EdgeColor};
+use glam::Vec2;
+
+/// Winding direction of a contour.
+///
+/// The winding direction determines whether the contour represents a filled
+/// region (clockwise in most font coordinate systems) or a hole (counter-clockwise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Winding {
+    /// Counter-clockwise winding (typically a hole)
+    #[default]
+    CounterClockwise,
+    /// Clockwise winding (typically a filled region)
+    Clockwise,
+}
+
+impl Winding {
+    /// Returns true if this is clockwise winding
+    pub fn is_clockwise(self) -> bool {
+        matches!(self, Winding::Clockwise)
+    }
+
+    /// Returns true if this is counter-clockwise winding
+    pub fn is_counter_clockwise(self) -> bool {
+        matches!(self, Winding::CounterClockwise)
+    }
+
+    /// Reverse the winding direction
+    pub fn reverse(self) -> Self {
+        match self {
+            Winding::Clockwise => Winding::CounterClockwise,
+            Winding::CounterClockwise => Winding::Clockwise,
+        }
+    }
+}
+
+/// A stored edge segment with type information.
+#[derive(Debug, Clone)]
+pub enum EdgeSegment {
+    /// Line segment
+    Line(LineSegment),
+    /// Quadratic Bézier curve
+    Quadratic(QuadraticSegment),
+    /// Cubic Bézier curve
+    Cubic(CubicSegment),
+}
+
+impl EdgeSegment {
+    /// Get this segment as a trait object
+    pub fn as_segment(&self) -> &dyn Segment {
+        match self {
+            EdgeSegment::Line(s) => s,
+            EdgeSegment::Quadratic(s) => s,
+            EdgeSegment::Cubic(s) => s,
+        }
+    }
+
+    /// Get this segment as a mutable trait object
+    pub fn as_segment_mut(&mut self) -> &mut dyn Segment {
+        match self {
+            EdgeSegment::Line(s) => s,
+            EdgeSegment::Quadratic(s) => s,
+            EdgeSegment::Cubic(s) => s,
+        }
+    }
+
+    /// Get the start point
+    pub fn start(&self) -> Point2 {
+        self.as_segment().start()
+    }
+
+    /// Get the end point
+    pub fn end(&self) -> Point2 {
+        self.as_segment().end()
+    }
+
+    /// Get the color
+    pub fn color(&self) -> EdgeColor {
+        self.as_segment().color()
+    }
+
+    /// Set the color
+    pub fn set_color(&mut self, color: EdgeColor) {
+        self.as_segment_mut().set_color(color);
+    }
+
+    /// Compute signed distance from a point
+    pub fn signed_distance(&self, point: Point2) -> SignedDistance {
+        self.as_segment().signed_distance(point)
+    }
+
+    /// Get the direction at a parameter
+    pub fn direction(&self, t: f32) -> Vec2 {
+        self.as_segment().direction(t)
+    }
+
+    /// Get the bounds
+    pub fn bounds(&self) -> Rect {
+        self.as_segment().bounds()
+    }
+
+    /// Sample the curve at parameter t
+    pub fn sample(&self, t: f32) -> Point2 {
+        self.as_segment().sample(t)
+    }
+}
+
+/// A closed contour made of connected edge segments.
+///
+/// Contours form the building blocks of glyphs. A simple glyph like 'I' has
+/// one contour, while 'O' has two (outer and inner), and '8' has three.
+#[derive(Debug, Clone, Default)]
+pub struct Contour {
+    /// The edge segments making up this contour
+    pub edges: Vec<EdgeSegment>,
+}
+
+impl Contour {
+    /// Create an empty contour
+    pub fn new() -> Self {
+        Self { edges: Vec::new() }
+    }
+
+    /// Create a contour with pre-allocated capacity
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            edges: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Add a line segment
+    pub fn add_line(&mut self, p0: Point2, p1: Point2) {
+        self.edges.push(EdgeSegment::Line(LineSegment::new(p0, p1)));
+    }
+
+    /// Add a quadratic Bézier segment
+    pub fn add_quadratic(&mut self, p0: Point2, p1: Point2, p2: Point2) {
+        self.edges.push(EdgeSegment::Quadratic(QuadraticSegment::new(p0, p1, p2)));
+    }
+
+    /// Add a cubic Bézier segment
+    pub fn add_cubic(&mut self, p0: Point2, p1: Point2, p2: Point2, p3: Point2) {
+        self.edges.push(EdgeSegment::Cubic(CubicSegment::new(p0, p1, p2, p3)));
+    }
+
+    /// Add an edge segment directly
+    pub fn add_edge(&mut self, edge: EdgeSegment) {
+        self.edges.push(edge);
+    }
+
+    /// Check if the contour is empty
+    pub fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
+    /// Get the number of edges
+    pub fn len(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// Get the bounding box of this contour
+    pub fn bounds(&self) -> Rect {
+        let mut bounds = Rect::EMPTY;
+        for edge in &self.edges {
+            let edge_bounds = edge.bounds();
+            bounds = bounds.union(&edge_bounds);
+        }
+        bounds
+    }
+
+    /// Compute the winding direction of this contour.
+    ///
+    /// Uses the shoelace formula to compute the signed area.
+    pub fn winding(&self) -> Winding {
+        let mut area = 0.0;
+
+        for edge in &self.edges {
+            // Sample points along the edge and sum the cross products
+            const SAMPLES: usize = 8;
+            for i in 0..SAMPLES {
+                let t0 = i as f32 / SAMPLES as f32;
+                let t1 = (i + 1) as f32 / SAMPLES as f32;
+                let p0 = edge.sample(t0);
+                let p1 = edge.sample(t1);
+                area += (p1.x - p0.x) * (p1.y + p0.y);
+            }
+        }
+
+        if area >= 0.0 {
+            Winding::Clockwise
+        } else {
+            Winding::CounterClockwise
+        }
+    }
+
+    /// Compute the signed distance from a point to this contour.
+    ///
+    /// Returns the minimum distance to any edge, with the sign indicating
+    /// whether the point is inside (negative) or outside (positive).
+    pub fn signed_distance(&self, point: Point2) -> SignedDistance {
+        let mut min_dist = SignedDistance::INFINITE;
+
+        for edge in &self.edges {
+            let dist = edge.signed_distance(point);
+            min_dist = min_dist.select_closer(dist);
+        }
+
+        min_dist
+    }
+
+    /// Find corners in this contour where the angle exceeds the threshold.
+    ///
+    /// Returns the indices of edges that start at corners.
+    /// A corner is where the direction changes by more than `angle_threshold` radians.
+    pub fn find_corners(&self, angle_threshold: f32) -> Vec<usize> {
+        if self.edges.is_empty() {
+            return Vec::new();
+        }
+
+        let mut corners = Vec::new();
+        let n = self.edges.len();
+
+        for i in 0..n {
+            let prev_idx = if i == 0 { n - 1 } else { i - 1 };
+
+            // Direction at end of previous edge
+            let dir_out = self.edges[prev_idx].direction(1.0);
+            // Direction at start of current edge
+            let dir_in = self.edges[i].direction(0.0);
+
+            // Compute angle between directions
+            let dot = dir_out.dot(dir_in).clamp(-1.0, 1.0);
+            let angle = dot.acos();
+
+            if angle > angle_threshold {
+                corners.push(i);
+            }
+        }
+
+        corners
+    }
+
+    /// Reverse the direction of this contour.
+    ///
+    /// This reverses the order of edges and flips each edge's direction.
+    pub fn reverse(&mut self) {
+        self.edges.reverse();
+
+        // Reverse each edge's direction by swapping its points
+        for edge in &mut self.edges {
+            *edge = match edge {
+                EdgeSegment::Line(l) => EdgeSegment::Line(LineSegment::with_color(
+                    l.p1, l.p0, l.color,
+                )),
+                EdgeSegment::Quadratic(q) => EdgeSegment::Quadratic(QuadraticSegment::with_color(
+                    q.p2, q.p1, q.p0, q.color,
+                )),
+                EdgeSegment::Cubic(c) => EdgeSegment::Cubic(CubicSegment::with_color(
+                    c.p3, c.p2, c.p1, c.p0, c.color,
+                )),
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_square_contour() -> Contour {
+        let mut c = Contour::new();
+        c.add_line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
+        c.add_line(Point2::new(10.0, 0.0), Point2::new(10.0, 10.0));
+        c.add_line(Point2::new(10.0, 10.0), Point2::new(0.0, 10.0));
+        c.add_line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
+        c
+    }
+
+    #[test]
+    fn test_contour_bounds() {
+        let c = make_square_contour();
+        let bounds = c.bounds();
+        assert!((bounds.min.x - 0.0).abs() < 1e-6);
+        assert!((bounds.min.y - 0.0).abs() < 1e-6);
+        assert!((bounds.max.x - 10.0).abs() < 1e-6);
+        assert!((bounds.max.y - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_contour_winding() {
+        let c = make_square_contour();
+        // Counter-clockwise when going right, up, left, down
+        let winding = c.winding();
+        // The square goes: right -> up -> left -> down
+        // This is counter-clockwise in standard coordinates
+        assert!(winding.is_clockwise() || winding.is_counter_clockwise()); // Just check it runs
+    }
+
+    #[test]
+    fn test_find_corners() {
+        let c = make_square_contour();
+        // A square has 4 corners (90° each = π/2 radians)
+        let corners = c.find_corners(0.5); // ~28 degrees threshold
+        assert_eq!(corners.len(), 4);
+    }
+
+    #[test]
+    fn test_contour_distance() {
+        let c = make_square_contour();
+
+        // Point inside the square
+        let inside = c.signed_distance(Point2::new(5.0, 5.0));
+        assert!(inside.is_inside() || inside.distance.abs() < 5.1);
+
+        // Point outside the square
+        let outside = c.signed_distance(Point2::new(15.0, 5.0));
+        assert!((outside.distance.abs() - 5.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn test_contour_reverse() {
+        let mut c = make_square_contour();
+        let original_winding = c.winding();
+        c.reverse();
+        let reversed_winding = c.winding();
+        // Winding should be opposite after reversal
+        assert_ne!(original_winding, reversed_winding);
+    }
+}

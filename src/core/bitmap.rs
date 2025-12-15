@@ -1,0 +1,272 @@
+//! Output bitmap for distance field data.
+
+use super::config::DistanceFieldFormat;
+
+/// A bitmap containing distance field data.
+///
+/// The bitmap stores distance values encoded as unsigned bytes (0-255).
+/// The encoding maps the distance range [-range, +range] to [0, 255],
+/// where 128 represents zero distance (on the edge).
+#[derive(Debug, Clone)]
+pub struct Bitmap {
+    /// Width in pixels
+    width: u32,
+    /// Height in pixels
+    height: u32,
+    /// Pixel data (row-major, bottom-to-top)
+    data: Vec<u8>,
+    /// Distance field format
+    format: DistanceFieldFormat,
+}
+
+impl Bitmap {
+    /// Create a new bitmap filled with the "zero distance" value (128).
+    pub fn new(width: u32, height: u32, format: DistanceFieldFormat) -> Self {
+        let channels = format.channels();
+        let size = (width as usize) * (height as usize) * channels;
+        let data = vec![128u8; size];
+
+        Self {
+            width,
+            height,
+            data,
+            format,
+        }
+    }
+
+    /// Create a bitmap from existing data.
+    ///
+    /// # Panics
+    /// Panics if data length doesn't match width * height * channels.
+    pub fn from_data(width: u32, height: u32, format: DistanceFieldFormat, data: Vec<u8>) -> Self {
+        let expected_size = (width as usize) * (height as usize) * format.channels();
+        assert_eq!(
+            data.len(),
+            expected_size,
+            "Data size {} doesn't match expected {}",
+            data.len(),
+            expected_size
+        );
+
+        Self {
+            width,
+            height,
+            data,
+            format,
+        }
+    }
+
+    /// Get the width in pixels
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Get the height in pixels
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Get the format
+    pub fn format(&self) -> DistanceFieldFormat {
+        self.format
+    }
+
+    /// Get the number of channels
+    pub fn channels(&self) -> usize {
+        self.format.channels()
+    }
+
+    /// Get the raw pixel data
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Get mutable access to pixel data
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+
+    /// Consume the bitmap and return the raw data
+    pub fn into_data(self) -> Vec<u8> {
+        self.data
+    }
+
+    /// Get the byte offset for a pixel at (x, y)
+    fn pixel_offset(&self, x: u32, y: u32) -> usize {
+        let channels = self.channels();
+        ((y as usize) * (self.width as usize) + (x as usize)) * channels
+    }
+
+    /// Set a single channel value at (x, y)
+    pub fn set_channel(&mut self, x: u32, y: u32, channel: usize, value: u8) {
+        let offset = self.pixel_offset(x, y);
+        if channel < self.channels() {
+            self.data[offset + channel] = value;
+        }
+    }
+
+    /// Get a single channel value at (x, y)
+    pub fn get_channel(&self, x: u32, y: u32, channel: usize) -> u8 {
+        let offset = self.pixel_offset(x, y);
+        if channel < self.channels() {
+            self.data[offset + channel]
+        } else {
+            128
+        }
+    }
+
+    /// Set all channels at (x, y) from a slice
+    pub fn set_pixel(&mut self, x: u32, y: u32, values: &[u8]) {
+        let offset = self.pixel_offset(x, y);
+        let channels = self.channels();
+        for (i, &v) in values.iter().take(channels).enumerate() {
+            self.data[offset + i] = v;
+        }
+    }
+
+    /// Get all channels at (x, y)
+    pub fn get_pixel(&self, x: u32, y: u32) -> &[u8] {
+        let offset = self.pixel_offset(x, y);
+        let channels = self.channels();
+        &self.data[offset..offset + channels]
+    }
+
+    /// Encode a signed distance value to a byte (0-255).
+    ///
+    /// Maps [-range, +range] to [0, 255], where:
+    /// - 0 = -range (deep inside)
+    /// - 128 = 0 (on the edge)
+    /// - 255 = +range (far outside)
+    pub fn encode_distance(distance: f32, range: f32) -> u8 {
+        let normalized = (distance / range + 1.0) * 0.5;
+        (normalized.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    /// Decode a byte value back to a signed distance.
+    pub fn decode_distance(value: u8, range: f32) -> f32 {
+        let normalized = value as f32 / 255.0;
+        (normalized * 2.0 - 1.0) * range
+    }
+
+    /// Convert to RGBA format (for display/saving).
+    ///
+    /// For SDF: R=G=B=distance, A=255
+    /// For MSDF: R=R, G=G, B=B, A=255
+    /// For MTSDF: unchanged (already RGBA)
+    pub fn to_rgba(&self) -> Vec<u8> {
+        match self.format {
+            DistanceFieldFormat::Sdf => {
+                let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
+                for y in 0..self.height {
+                    for x in 0..self.width {
+                        let v = self.get_channel(x, y, 0);
+                        rgba.push(v);
+                        rgba.push(v);
+                        rgba.push(v);
+                        rgba.push(255);
+                    }
+                }
+                rgba
+            }
+            DistanceFieldFormat::Msdf => {
+                let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
+                for y in 0..self.height {
+                    for x in 0..self.width {
+                        rgba.push(self.get_channel(x, y, 0)); // R
+                        rgba.push(self.get_channel(x, y, 1)); // G
+                        rgba.push(self.get_channel(x, y, 2)); // B
+                        rgba.push(255);
+                    }
+                }
+                rgba
+            }
+            DistanceFieldFormat::Mtsdf => self.data.clone(),
+        }
+    }
+
+    /// Save to PNG file (requires `image` feature).
+    #[cfg(feature = "image")]
+    pub fn save_png(&self, path: &std::path::Path) -> Result<(), image::ImageError> {
+        use image::{ImageBuffer, Rgba};
+
+        let rgba_data = self.to_rgba();
+        let img: ImageBuffer<Rgba<u8>, _> =
+            ImageBuffer::from_raw(self.width, self.height, rgba_data)
+                .expect("Failed to create image buffer");
+
+        img.save(path)
+    }
+
+    /// Convert to an image::RgbaImage (requires `image` feature).
+    #[cfg(feature = "image")]
+    pub fn to_image(&self) -> image::RgbaImage {
+        let rgba_data = self.to_rgba();
+        image::ImageBuffer::from_raw(self.width, self.height, rgba_data)
+            .expect("Failed to create image buffer")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bitmap_new() {
+        let bitmap = Bitmap::new(32, 32, DistanceFieldFormat::Msdf);
+        assert_eq!(bitmap.width(), 32);
+        assert_eq!(bitmap.height(), 32);
+        assert_eq!(bitmap.channels(), 3);
+        assert_eq!(bitmap.data().len(), 32 * 32 * 3);
+    }
+
+    #[test]
+    fn test_bitmap_set_get() {
+        let mut bitmap = Bitmap::new(10, 10, DistanceFieldFormat::Msdf);
+
+        bitmap.set_channel(5, 5, 0, 200);
+        bitmap.set_channel(5, 5, 1, 100);
+        bitmap.set_channel(5, 5, 2, 50);
+
+        assert_eq!(bitmap.get_channel(5, 5, 0), 200);
+        assert_eq!(bitmap.get_channel(5, 5, 1), 100);
+        assert_eq!(bitmap.get_channel(5, 5, 2), 50);
+    }
+
+    #[test]
+    fn test_encode_decode_distance() {
+        let range = 4.0;
+
+        // Test zero (should be 128)
+        let encoded = Bitmap::encode_distance(0.0, range);
+        assert_eq!(encoded, 128);
+
+        // Test positive (should be > 128)
+        let encoded = Bitmap::encode_distance(2.0, range);
+        assert!(encoded > 128);
+
+        // Test negative (should be < 128)
+        let encoded = Bitmap::encode_distance(-2.0, range);
+        assert!(encoded < 128);
+
+        // Test round-trip
+        let original = 1.5;
+        let encoded = Bitmap::encode_distance(original, range);
+        let decoded = Bitmap::decode_distance(encoded, range);
+        assert!((original - decoded).abs() < 0.1);
+    }
+
+    #[test]
+    fn test_sdf_to_rgba() {
+        let mut bitmap = Bitmap::new(2, 2, DistanceFieldFormat::Sdf);
+        bitmap.set_channel(0, 0, 0, 100);
+        bitmap.set_channel(1, 0, 0, 200);
+
+        let rgba = bitmap.to_rgba();
+        assert_eq!(rgba.len(), 2 * 2 * 4);
+        // First pixel: R=G=B=100, A=255
+        assert_eq!(rgba[0], 100);
+        assert_eq!(rgba[1], 100);
+        assert_eq!(rgba[2], 100);
+        assert_eq!(rgba[3], 255);
+    }
+}

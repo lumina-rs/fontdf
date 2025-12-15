@@ -1,0 +1,214 @@
+//! Configuration for MSDF generation.
+
+use std::f32::consts::PI;
+
+/// Distance field output format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DistanceFieldFormat {
+    /// Single-channel signed distance field (R8).
+    /// Produces smooth edges but rounded corners.
+    Sdf,
+
+    /// Multi-channel signed distance field (RGB8).
+    /// Preserves sharp corners through edge coloring.
+    #[default]
+    Msdf,
+
+    /// Multi-channel + true SDF (RGBA8).
+    /// RGB channels for sharp corners, A channel for true distance.
+    /// Best for effects like outlines and glows.
+    Mtsdf,
+}
+
+impl DistanceFieldFormat {
+    /// Number of channels in this format
+    pub fn channels(&self) -> usize {
+        match self {
+            DistanceFieldFormat::Sdf => 1,
+            DistanceFieldFormat::Msdf => 3,
+            DistanceFieldFormat::Mtsdf => 4,
+        }
+    }
+
+    /// Bytes per pixel
+    pub fn bytes_per_pixel(&self) -> usize {
+        self.channels()
+    }
+}
+
+/// Configuration for MSDF/SDF generation.
+#[derive(Debug, Clone)]
+pub struct MsdfConfig {
+    /// Output width in pixels
+    pub width: u32,
+
+    /// Output height in pixels
+    pub height: u32,
+
+    /// Distance field range in shape units.
+    /// This determines how far from edges the distance field extends.
+    /// Larger values give more room for effects but less precision.
+    pub range: f32,
+
+    /// Scale factor from shape units to pixels.
+    /// If None, automatically computed to fit the shape.
+    pub scale: Option<f32>,
+
+    /// Translation to apply to the shape (in shape units).
+    /// If None, automatically centers the shape.
+    pub translate: Option<(f32, f32)>,
+
+    /// Output format (SDF, MSDF, or MTSDF)
+    pub format: DistanceFieldFormat,
+
+    /// Angle threshold for corner detection (radians).
+    /// Smaller values detect more corners.
+    pub angle_threshold: f32,
+
+    /// Whether to use optimized edge coloring.
+    pub optimized_coloring: bool,
+
+    /// Overlap support - extends the distance field slightly beyond edges.
+    /// Helps with rendering at very small sizes.
+    pub overlap_support: bool,
+}
+
+impl Default for MsdfConfig {
+    fn default() -> Self {
+        Self {
+            width: 32,
+            height: 32,
+            range: 4.0,
+            scale: None,
+            translate: None,
+            format: DistanceFieldFormat::Msdf,
+            angle_threshold: 3.0 * PI / 180.0, // 3 degrees
+            optimized_coloring: false,
+            overlap_support: false,
+        }
+    }
+}
+
+impl MsdfConfig {
+    /// Create a new config with the given dimensions
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
+    /// Set the distance field range
+    pub fn with_range(mut self, range: f32) -> Self {
+        self.range = range;
+        self
+    }
+
+    /// Set the output format
+    pub fn with_format(mut self, format: DistanceFieldFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Set explicit scale (disables auto-fit)
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = Some(scale);
+        self
+    }
+
+    /// Set explicit translation (disables auto-center)
+    pub fn with_translate(mut self, x: f32, y: f32) -> Self {
+        self.translate = Some((x, y));
+        self
+    }
+
+    /// Set the angle threshold for corner detection
+    pub fn with_angle_threshold(mut self, radians: f32) -> Self {
+        self.angle_threshold = radians;
+        self
+    }
+
+    /// Enable optimized edge coloring
+    pub fn with_optimized_coloring(mut self) -> Self {
+        self.optimized_coloring = true;
+        self
+    }
+
+    /// Enable overlap support
+    pub fn with_overlap_support(mut self) -> Self {
+        self.overlap_support = true;
+        self
+    }
+
+    /// Compute the scale and translation to fit a shape.
+    ///
+    /// Returns (scale, translate_x, translate_y)
+    pub fn compute_transform(&self, shape_bounds: crate::math::Rect) -> (f32, f32, f32) {
+        let shape_width = shape_bounds.width();
+        let shape_height = shape_bounds.height();
+
+        // Use explicit scale if provided
+        let scale = self.scale.unwrap_or_else(|| {
+            // Compute scale to fit shape in output, with margin for distance field range
+            let margin = self.range;
+            let available_width = self.width as f32 - 2.0 * margin;
+            let available_height = self.height as f32 - 2.0 * margin;
+
+            if shape_width <= 0.0 || shape_height <= 0.0 {
+                1.0
+            } else {
+                (available_width / shape_width).min(available_height / shape_height)
+            }
+        });
+
+        // Use explicit translation if provided
+        let (translate_x, translate_y) = self.translate.unwrap_or_else(|| {
+            // Center the shape in the output
+            let scaled_width = shape_width * scale;
+            let scaled_height = shape_height * scale;
+
+            let offset_x = (self.width as f32 - scaled_width) / 2.0 - shape_bounds.min.x * scale;
+            let offset_y = (self.height as f32 - scaled_height) / 2.0 - shape_bounds.min.y * scale;
+
+            (offset_x, offset_y)
+        });
+
+        (scale, translate_x, translate_y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{Point2, Rect};
+
+    #[test]
+    fn test_format_channels() {
+        assert_eq!(DistanceFieldFormat::Sdf.channels(), 1);
+        assert_eq!(DistanceFieldFormat::Msdf.channels(), 3);
+        assert_eq!(DistanceFieldFormat::Mtsdf.channels(), 4);
+    }
+
+    #[test]
+    fn test_default_config() {
+        let config = MsdfConfig::default();
+        assert_eq!(config.width, 32);
+        assert_eq!(config.height, 32);
+        assert_eq!(config.format, DistanceFieldFormat::Msdf);
+    }
+
+    #[test]
+    fn test_compute_transform() {
+        let config = MsdfConfig::new(64, 64).with_range(4.0);
+        let bounds = Rect::new(Point2::new(0.0, 0.0), Point2::new(10.0, 10.0));
+
+        let (scale, tx, ty) = config.compute_transform(bounds);
+
+        // Should fit a 10x10 shape into 64-8=56 pixels (accounting for range margin)
+        assert!((scale - 5.6).abs() < 0.1);
+        // Should be centered
+        assert!(tx > 0.0);
+        assert!(ty > 0.0);
+    }
+}
