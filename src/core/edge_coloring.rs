@@ -10,10 +10,12 @@
 //! 3. Assign colors to edge groups such that adjacent groups have different colors
 //! 4. At corners, ensure all three colors meet
 
-use crate::math::{Shape, Contour};
 use crate::math::segment::EdgeColor;
+use crate::math::{Contour, Shape};
 use glam::Vec2;
 use std::f32::consts::PI;
+
+use super::planarizer::ForcedCorners;
 
 /// Default angle threshold for corner detection (in radians).
 /// Approximately 3 degrees, matching msdfgen's default.
@@ -30,14 +32,20 @@ pub const DEFAULT_ANGLE_THRESHOLD: f32 = 3.0 * PI / 180.0;
 /// # Arguments
 /// * `shape` - The shape to color (modified in place)
 /// * `angle_threshold` - Minimum angle (radians) to consider a corner
-pub fn color_edges(shape: &mut Shape, angle_threshold: f32) {
-    for contour in &mut shape.contours {
-        color_contour_edges(contour, angle_threshold);
+/// * `forced_corners` - Additional corner locations from intersection resolution
+pub fn color_edges(shape: &mut Shape, angle_threshold: f32, forced_corners: &ForcedCorners) {
+    for (contour_idx, contour) in shape.contours.iter_mut().enumerate() {
+        color_contour_edges(contour, contour_idx, angle_threshold, forced_corners);
     }
 }
 
 /// Color edges in a single contour.
-fn color_contour_edges(contour: &mut Contour, angle_threshold: f32) {
+fn color_contour_edges(
+    contour: &mut Contour,
+    contour_idx: usize,
+    angle_threshold: f32,
+    forced_corners: &ForcedCorners,
+) {
     if contour.edges.is_empty() {
         return;
     }
@@ -48,8 +56,8 @@ fn color_contour_edges(contour: &mut Contour, angle_threshold: f32) {
         return;
     }
 
-    // Find corners (indices where angle exceeds threshold)
-    let corners = find_corner_indices(contour, angle_threshold);
+    // Find corners (indices where angle exceeds threshold or forced by planarizer)
+    let corners = find_corner_indices(contour, contour_idx, angle_threshold, forced_corners);
 
     if corners.is_empty() {
         // No corners - smooth contour, use alternating colors
@@ -61,7 +69,12 @@ fn color_contour_edges(contour: &mut Contour, angle_threshold: f32) {
 }
 
 /// Find indices of edges that start at corners.
-fn find_corner_indices(contour: &Contour, angle_threshold: f32) -> Vec<usize> {
+fn find_corner_indices(
+    contour: &Contour,
+    contour_idx: usize,
+    angle_threshold: f32,
+    forced_corners: &ForcedCorners,
+) -> Vec<usize> {
     let n = contour.edges.len();
     let mut corners = Vec::new();
 
@@ -73,7 +86,10 @@ fn find_corner_indices(contour: &Contour, angle_threshold: f32) -> Vec<usize> {
         // Direction at start of current edge
         let dir_curr = contour.edges[i].direction(0.0);
 
-        if is_corner(dir_prev, dir_curr, angle_threshold) {
+        // Check if this edge is a forced corner from intersection resolution
+        let is_forced = forced_corners.is_forced(contour_idx, i);
+
+        if is_forced || is_corner(dir_prev, dir_curr, angle_threshold) {
             corners.push(i);
         }
     }
@@ -204,14 +220,23 @@ pub fn compute_corner_angle(dir_in: Vec2, dir_out: Vec2) -> f32 {
 ///
 /// This is a more sophisticated algorithm that tries to minimize the number
 /// of color transitions while ensuring corners have proper coloring.
-pub fn color_edges_optimized(shape: &mut Shape, angle_threshold: f32) {
-    for contour in &mut shape.contours {
-        color_contour_optimized(contour, angle_threshold);
+pub fn color_edges_optimized(
+    shape: &mut Shape,
+    angle_threshold: f32,
+    forced_corners: &ForcedCorners,
+) {
+    for (contour_idx, contour) in shape.contours.iter_mut().enumerate() {
+        color_contour_optimized(contour, contour_idx, angle_threshold, forced_corners);
     }
 }
 
 /// Optimized coloring for a single contour.
-fn color_contour_optimized(contour: &mut Contour, angle_threshold: f32) {
+fn color_contour_optimized(
+    contour: &mut Contour,
+    contour_idx: usize,
+    angle_threshold: f32,
+    forced_corners: &ForcedCorners,
+) {
     if contour.edges.is_empty() {
         return;
     }
@@ -222,7 +247,7 @@ fn color_contour_optimized(contour: &mut Contour, angle_threshold: f32) {
     }
 
     // Find all corners
-    let corners = find_corner_indices(contour, angle_threshold);
+    let corners = find_corner_indices(contour, contour_idx, angle_threshold, forced_corners);
 
     if corners.is_empty() {
         // Smooth contour
@@ -293,7 +318,8 @@ mod tests {
     #[test]
     fn test_find_corners_square() {
         let contour = make_square_contour();
-        let corners = find_corner_indices(&contour, DEFAULT_ANGLE_THRESHOLD);
+        let no_forced = ForcedCorners::new();
+        let corners = find_corner_indices(&contour, 0, DEFAULT_ANGLE_THRESHOLD, &no_forced);
         // A square has 4 corners (90 degree angles)
         assert_eq!(corners.len(), 4);
     }
@@ -301,7 +327,8 @@ mod tests {
     #[test]
     fn test_color_square() {
         let mut contour = make_square_contour();
-        color_contour_edges(&mut contour, DEFAULT_ANGLE_THRESHOLD);
+        let no_forced = ForcedCorners::new();
+        color_contour_edges(&mut contour, 0, DEFAULT_ANGLE_THRESHOLD, &no_forced);
 
         // Verify all edges have been colored
         for edge in &contour.edges {
@@ -315,7 +342,8 @@ mod tests {
         let mut contour = Contour::new();
         contour.add_line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
 
-        color_contour_edges(&mut contour, DEFAULT_ANGLE_THRESHOLD);
+        let no_forced = ForcedCorners::new();
+        color_contour_edges(&mut contour, 0, DEFAULT_ANGLE_THRESHOLD, &no_forced);
 
         // Single edge should get white (all channels)
         let color = contour.edges[0].color();

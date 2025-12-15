@@ -8,6 +8,19 @@
 use glam::Vec2;
 use super::{Point2, SignedDistance};
 
+/// Enum wrapper for concrete segment types.
+///
+/// This allows pattern matching on segment types without dynamic casting.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypedSegment {
+    /// A straight line segment
+    Line(LineSegment),
+    /// A quadratic Bézier curve segment
+    Quadratic(QuadraticSegment),
+    /// A cubic Bézier curve segment
+    Cubic(CubicSegment),
+}
+
 /// Edge color for multi-channel SDF generation.
 ///
 /// In MSDF, each edge segment is assigned a color (or combination of colors).
@@ -86,6 +99,12 @@ pub trait Segment {
 
     /// Split the segment at parameter t, returning two segments.
     fn split_at(&self, t: f32) -> (Box<dyn Segment + Send + Sync>, Box<dyn Segment + Send + Sync>);
+
+    /// Convert to enum for pattern matching.
+    fn to_typed(&self) -> TypedSegment;
+
+    /// Creates a boxed clone of this segment.
+    fn clone_box(&self) -> Box<dyn Segment + Send + Sync>;
 }
 
 /// A straight line segment.
@@ -207,6 +226,14 @@ impl Segment for LineSegment {
             Box::new(LineSegment::with_color(mid, self.p1, self.color)),
         )
     }
+
+    fn to_typed(&self) -> TypedSegment {
+        TypedSegment::Line(*self)
+    }
+
+    fn clone_box(&self) -> Box<dyn Segment + Send + Sync> {
+        Box::new(*self) // LineSegment is Copy
+    }
 }
 
 /// A quadratic Bézier curve segment.
@@ -282,23 +309,23 @@ impl Segment for QuadraticSegment {
         // Its derivative with respect to t gives us a cubic equation.
         // Instead of solving analytically, we sample and refine.
 
-        let mut min_dist = SignedDistance::INFINITE;
+        let mut min_dist = f32::INFINITY;
         let mut min_t = 0.0f32;
 
         // Initial sampling
-        const SAMPLES: usize = 8;
+        const SAMPLES: usize = 32;
         for i in 0..=SAMPLES {
             let t = i as f32 / SAMPLES as f32;
             let p = self.sample(t);
             let dist = point.distance(p);
-            if dist < min_dist.distance.abs() {
-                min_dist = SignedDistance::new(dist, 0.0);
+            if dist < min_dist {
+                min_dist = dist;
                 min_t = t;
             }
         }
 
         // Newton-Raphson refinement
-        for _ in 0..4 {
+        for _ in 0..8 {
             let t = min_t.clamp(0.0, 1.0);
 
             // B(t) - point
@@ -330,6 +357,17 @@ impl Segment for QuadraticSegment {
             min_t = new_t;
         }
 
+        // Also check endpoints explicitly
+        let dist_start = point.distance(self.p0);
+        let dist_end = point.distance(self.p2);
+        let dist_curve = point.distance(self.sample(min_t));
+
+        if dist_start < dist_curve && dist_start < dist_end {
+            min_t = 0.0;
+        } else if dist_end < dist_curve {
+            min_t = 1.0;
+        }
+
         // Compute final distance and sign
         let closest = self.sample(min_t);
         let to_point = point - closest;
@@ -342,10 +380,10 @@ impl Segment for QuadraticSegment {
         let sign = if cross >= 0.0 { -1.0 } else { 1.0 };
 
         // Pseudo-distance for endpoints
-        let ortho = if min_t > 0.0 && min_t < 1.0 {
+        let ortho = if min_t > 1e-6 && min_t < 1.0 - 1e-6 {
             0.0
         } else {
-            let endpoint_dir = if min_t <= 0.0 {
+            let endpoint_dir = if min_t <= 1e-6 {
                 self.direction(0.0)
             } else {
                 self.direction(1.0)
@@ -407,6 +445,14 @@ impl Segment for QuadraticSegment {
             Box::new(QuadraticSegment::with_color(self.p0, p01, p012, self.color)),
             Box::new(QuadraticSegment::with_color(p012, p12, self.p2, self.color)),
         )
+    }
+
+    fn to_typed(&self) -> TypedSegment {
+        TypedSegment::Quadratic(*self)
+    }
+
+    fn clone_box(&self) -> Box<dyn Segment + Send + Sync> {
+        Box::new(*self) // QuadraticSegment is Copy
     }
 }
 
@@ -490,7 +536,7 @@ impl Segment for CubicSegment {
         let mut min_t = 0.0f32;
 
         // Initial sampling (more samples for cubic)
-        const SAMPLES: usize = 12;
+        const SAMPLES: usize = 64;
         for i in 0..=SAMPLES {
             let t = i as f32 / SAMPLES as f32;
             let p = self.sample(t);
@@ -502,7 +548,7 @@ impl Segment for CubicSegment {
         }
 
         // Newton-Raphson refinement
-        for _ in 0..6 {
+        for _ in 0..12 {
             let t = min_t.clamp(0.0, 1.0);
 
             let p = self.sample(t);
@@ -652,6 +698,14 @@ impl Segment for CubicSegment {
             Box::new(CubicSegment::with_color(self.p0, p01, p012, p0123, self.color)),
             Box::new(CubicSegment::with_color(p0123, p123, p23, self.p3, self.color)),
         )
+    }
+
+    fn to_typed(&self) -> TypedSegment {
+        TypedSegment::Cubic(*self)
+    }
+
+    fn clone_box(&self) -> Box<dyn Segment + Send + Sync> {
+        Box::new(*self) // CubicSegment is Copy
     }
 }
 

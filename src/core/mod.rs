@@ -5,12 +5,15 @@
 //! - Distance field generation
 //! - Output bitmap handling
 
-mod edge_coloring;
-mod generator;
 mod bitmap;
 mod config;
+mod edge_coloring;
+mod generator;
 
-pub use edge_coloring::{color_edges, DEFAULT_ANGLE_THRESHOLD};
-pub use generator::{GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds, median, median_u8};
+// Internal module for self-intersection resolution (used by generator/edge_coloring)
+pub(crate) mod planarizer;
+
 pub use bitmap::Bitmap;
 pub use config::{DistanceFieldFormat, MsdfConfig};
+pub use edge_coloring::{color_edges, DEFAULT_ANGLE_THRESHOLD};
+pub use generator::{median, median_u8, GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds};

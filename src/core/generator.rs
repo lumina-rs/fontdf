@@ -35,6 +35,7 @@ use crate::math::{Point2, Rect, Shape};
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::edge_coloring::{color_edges, color_edges_optimized};
+use super::planarizer;
 
 /// Result of MSDF/SDF generation, containing the bitmap and transform metadata.
 ///
@@ -217,12 +218,15 @@ impl MsdfGenerator {
             contour.winding(); // Computes and caches
         }
 
+        // Resolve self-intersections to prevent artifacts
+        let forced_corners = planarizer::resolve_intersections(shape);
+
         // Step 1: Apply edge coloring if needed
         if config.format != DistanceFieldFormat::Sdf {
             if config.optimized_coloring {
-                color_edges_optimized(shape, config.angle_threshold);
+                color_edges_optimized(shape, config.angle_threshold, &forced_corners);
             } else {
-                color_edges(shape, config.angle_threshold);
+                color_edges(shape, config.angle_threshold, &forced_corners);
             }
         }
 
@@ -353,9 +357,12 @@ impl MsdfGenerator {
             contour.winding();
         }
 
+        // Resolve self-intersections to prevent artifacts
+        let forced_corners = planarizer::resolve_intersections(shape);
+
         // Step 1: Apply edge coloring if needed
         if format != DistanceFieldFormat::Sdf {
-            color_edges(shape, std::f32::consts::PI * 3.0 / 180.0); // 3 degrees
+            color_edges(shape, std::f32::consts::PI * 3.0 / 180.0, &forced_corners); // 3 degrees
         }
 
         // Step 2: Create output bitmap

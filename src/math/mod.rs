@@ -3,16 +3,21 @@
 //! This module contains the mathematical foundation for distance field generation.
 //! All types here are font-agnostic and work on abstract geometric shapes.
 
+mod contour;
+mod distance;
 mod point;
 mod rect;
-pub mod segment;
-mod contour;
 mod shape;
-mod distance;
 
+// Public module for segment types (users may need to construct shapes)
+pub mod segment;
+
+// Internal module for intersection calculations (used by planarizer)
+pub(crate) mod intersection;
+
+pub use contour::{Contour, EdgeSegment, Winding};
+pub use distance::SignedDistance;
 pub use point::Point2;
 pub use rect::Rect;
-pub use segment::{LineSegment, QuadraticSegment, CubicSegment, Segment, EdgeColor};
-pub use contour::{Contour, Winding, EdgeSegment};
+pub use segment::{CubicSegment, EdgeColor, LineSegment, QuadraticSegment, Segment};
 pub use shape::{Shape, ShapeError};
-pub use distance::SignedDistance;

@@ -1,0 +1,309 @@
+//! Geometry planarization for self-intersection resolution.
+//!
+//! This module detects and resolves self-intersections in glyph shapes by splitting
+//! intersecting segments. The split points are returned as "forced corners" which
+//! the edge coloring algorithm uses to ensure proper color transitions at intersections.
+//!
+//! # Algorithm
+//!
+//! 1. **Intersection Detection**: Compare all segment pairs using bounding box culling.
+//! 2. **Splitting**: If an intersection is found, split both segments at the intersection point.
+//! 3. **Forced Corners**: Return the indices of split points so the coloring algorithm
+//!    treats them as corners (assigns different colors to meeting segments).
+//!
+//! # Performance
+//!
+//! This is an O(N²) operation where N is the number of segments. For typical glyphs
+//! (N < 100), this completes in microseconds.
+
+use crate::math::intersection::{intersect_lines, Intersection};
+use crate::math::segment::{Segment, TypedSegment};
+use crate::math::{EdgeSegment, Shape};
+
+/// Convert a boxed segment back to an EdgeSegment enum.
+fn boxed_to_edge_segment(seg: Box<dyn Segment + Send + Sync>) -> EdgeSegment {
+    match seg.to_typed() {
+        TypedSegment::Line(l) => EdgeSegment::Line(l),
+        TypedSegment::Quadratic(q) => EdgeSegment::Quadratic(q),
+        TypedSegment::Cubic(c) => EdgeSegment::Cubic(c),
+    }
+}
+
+/// Indices identifying a specific edge in a shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EdgeIndex {
+    /// Contour index within the shape
+    pub contour: usize,
+    /// Edge index within the contour
+    pub edge: usize,
+}
+
+/// Collection of forced corner locations identified during planarization.
+///
+/// These are edge indices where the edge coloring algorithm should force a corner
+/// (color transition) regardless of the geometric angle.
+#[derive(Debug, Default)]
+pub struct ForcedCorners {
+    /// Set of edge indices that should be treated as corners
+    corners: Vec<EdgeIndex>,
+}
+
+impl ForcedCorners {
+    /// Create an empty forced corners collection.
+    pub fn new() -> Self {
+        Self { corners: Vec::new() }
+    }
+
+    /// Check if a specific edge should be forced as a corner.
+    pub fn is_forced(&self, contour: usize, edge: usize) -> bool {
+        self.corners
+            .iter()
+            .any(|idx| idx.contour == contour && idx.edge == edge)
+    }
+
+    /// Get all forced corner indices.
+    pub fn iter(&self) -> impl Iterator<Item = &EdgeIndex> {
+        self.corners.iter()
+    }
+
+    /// Number of forced corners.
+    pub fn len(&self) -> usize {
+        self.corners.len()
+    }
+
+    /// Check if empty.
+    pub fn is_empty(&self) -> bool {
+        self.corners.is_empty()
+    }
+
+    fn add(&mut self, contour: usize, edge: usize) {
+        let idx = EdgeIndex { contour, edge };
+        if !self.corners.contains(&idx) {
+            self.corners.push(idx);
+        }
+    }
+}
+
+/// Resolves self-intersections in a shape by splitting segments.
+///
+/// This function modifies the shape in-place by splitting intersecting segments
+/// and returns the indices of edges that should be treated as forced corners.
+///
+/// # Arguments
+///
+/// * `shape` - The shape to process (modified in place)
+///
+/// # Returns
+///
+/// A `ForcedCorners` structure containing the indices of edges where forced
+/// color transitions should occur.
+pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
+    let mut forced_corners = ForcedCorners::new();
+
+    // Collect all split points first.
+    // Map: (contour_idx, edge_idx) -> Vec<f32> (sorted split t-values in 0..1 range)
+    let mut splits: Vec<Vec<Vec<f32>>> = shape
+        .contours
+        .iter()
+        .map(|c| vec![Vec::new(); c.edges.len()])
+        .collect();
+
+    // Compare all unique pairs of edges
+    let contours = &shape.contours;
+    for c1_idx in 0..contours.len() {
+        for e1_idx in 0..contours[c1_idx].edges.len() {
+            let edge1 = &contours[c1_idx].edges[e1_idx];
+
+            // Compare with subsequent edges (avoid duplicate checks)
+            for c2_idx in c1_idx..contours.len() {
+                let start_e2 = if c1_idx == c2_idx { e1_idx + 1 } else { 0 };
+
+                for e2_idx in start_e2..contours[c2_idx].edges.len() {
+                    let edge2 = &contours[c2_idx].edges[e2_idx];
+
+                    // Bounding box early-out
+                    if edge1.bounds().intersection(&edge2.bounds()).is_none() {
+                        continue;
+                    }
+
+                    // Currently only handle Line-Line intersections
+                    if let (TypedSegment::Line(l1), TypedSegment::Line(l2)) =
+                        (edge1.as_segment().to_typed(), edge2.as_segment().to_typed())
+                    {
+                        if let Intersection::Point { t1, t2, .. } =
+                            intersect_lines(l1.p0, l1.p1, l2.p0, l2.p1)
+                        {
+                            // Ignore endpoint intersections (normal chain connections)
+                            const EPS: f32 = 1e-4;
+                            if t1 > EPS && t1 < 1.0 - EPS {
+                                splits[c1_idx][e1_idx].push(t1);
+                            }
+                            if t2 > EPS && t2 < 1.0 - EPS {
+                                splits[c2_idx][e2_idx].push(t2);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply splits to each contour
+    for (c_idx, contour) in shape.contours.iter_mut().enumerate() {
+        let mut new_edges = Vec::with_capacity(contour.edges.len());
+        let mut new_edge_idx = 0usize;
+
+        for (e_idx, edge) in contour.edges.iter().enumerate() {
+            let edge_splits = &mut splits[c_idx][e_idx];
+
+            if edge_splits.is_empty() {
+                // No splits needed, keep edge as-is
+                new_edges.push(edge.clone());
+                new_edge_idx += 1;
+            } else {
+                // Sort and deduplicate split parameters
+                edge_splits.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                edge_splits.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+
+                let mut current_segment = edge.as_segment().clone_box();
+                let mut current_t_origin = 0.0f32;
+
+                for &t_world in edge_splits.iter() {
+                    const SPLIT_EPS: f32 = 1e-5;
+                    if (t_world - current_t_origin).abs() < SPLIT_EPS
+                        || (1.0 - t_world).abs() < SPLIT_EPS
+                    {
+                        continue;
+                    }
+
+                    let denom = 1.0 - current_t_origin;
+                    if denom.abs() < 1e-6 {
+                        break;
+                    }
+
+                    let t_local = (t_world - current_t_origin) / denom;
+                    let (part1, part2) = current_segment.split_at(t_local);
+
+                    new_edges.push(boxed_to_edge_segment(part1));
+                    // Mark the NEXT edge (part2's start) as a forced corner
+                    forced_corners.add(c_idx, new_edge_idx + 1);
+                    new_edge_idx += 1;
+
+                    current_segment = part2;
+                    current_t_origin = t_world;
+                }
+
+                // Push the final segment
+                new_edges.push(boxed_to_edge_segment(current_segment));
+                new_edge_idx += 1;
+            }
+        }
+
+        contour.edges = new_edges;
+    }
+
+    forced_corners
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{Contour, Point2, Shape};
+
+    /// Create an X-shaped figure with two intersecting lines.
+    fn make_x_shape() -> Shape {
+        let mut shape = Shape::new();
+
+        // First diagonal: (0,0) -> (10,10)
+        let mut c1 = Contour::new();
+        c1.add_line(Point2::new(0.0, 0.0), Point2::new(10.0, 10.0));
+        c1.add_line(Point2::new(10.0, 10.0), Point2::new(0.0, 0.0));
+        shape.add_contour(c1);
+
+        // Second diagonal: (0,10) -> (10,0)
+        let mut c2 = Contour::new();
+        c2.add_line(Point2::new(0.0, 10.0), Point2::new(10.0, 0.0));
+        c2.add_line(Point2::new(10.0, 0.0), Point2::new(0.0, 10.0));
+        shape.add_contour(c2);
+
+        shape
+    }
+
+    /// Create a self-intersecting bowtie shape (like letter A crossbar).
+    fn make_bowtie() -> Shape {
+        let mut shape = Shape::new();
+        let mut contour = Contour::new();
+
+        // Bowtie: lines that cross in the middle
+        contour.add_line(Point2::new(0.0, 0.0), Point2::new(10.0, 10.0));
+        contour.add_line(Point2::new(10.0, 10.0), Point2::new(10.0, 0.0));
+        contour.add_line(Point2::new(10.0, 0.0), Point2::new(0.0, 10.0));
+        contour.add_line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
+
+        shape.add_contour(contour);
+        shape
+    }
+
+    #[test]
+    fn test_no_intersection_square() {
+        let mut shape = Shape::new();
+        let mut contour = Contour::new();
+        contour.add_line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
+        contour.add_line(Point2::new(10.0, 0.0), Point2::new(10.0, 10.0));
+        contour.add_line(Point2::new(10.0, 10.0), Point2::new(0.0, 10.0));
+        contour.add_line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
+        shape.add_contour(contour);
+
+        let forced = resolve_intersections(&mut shape);
+
+        // Square has no self-intersections
+        assert!(forced.is_empty());
+        assert_eq!(shape.contours[0].edges.len(), 4);
+    }
+
+    #[test]
+    fn test_x_shape_intersection() {
+        let mut shape = make_x_shape();
+        let original_edge_count: usize = shape.contours.iter().map(|c| c.edges.len()).sum();
+
+        let forced = resolve_intersections(&mut shape);
+
+        // The X has an intersection at (5,5)
+        // Each diagonal should be split into 2 segments
+        let new_edge_count: usize = shape.contours.iter().map(|c| c.edges.len()).sum();
+        assert!(
+            new_edge_count > original_edge_count,
+            "X shape should have more edges after splitting"
+        );
+        assert!(
+            !forced.is_empty(),
+            "X shape should have forced corners at intersection"
+        );
+    }
+
+    #[test]
+    fn test_bowtie_self_intersection() {
+        let mut shape = make_bowtie();
+
+        let forced = resolve_intersections(&mut shape);
+
+        // Bowtie has a self-intersection where edges 0-1 cross edges 2-3
+        // (Line from (0,0)->(10,10) crosses line from (10,0)->(0,10))
+        assert!(
+            !forced.is_empty(),
+            "Bowtie should have forced corners at self-intersection"
+        );
+    }
+
+    #[test]
+    fn test_forced_corners_lookup() {
+        let mut corners = ForcedCorners::new();
+        corners.add(0, 5);
+        corners.add(1, 2);
+
+        assert!(corners.is_forced(0, 5));
+        assert!(corners.is_forced(1, 2));
+        assert!(!corners.is_forced(0, 2));
+        assert!(!corners.is_forced(2, 5));
+    }
+}
