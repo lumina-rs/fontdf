@@ -16,7 +16,10 @@
 //! This is an O(N²) operation where N is the number of segments. For typical glyphs
 //! (N < 100), this completes in microseconds.
 
-use crate::math::intersection::{intersect_lines, Intersection};
+use crate::math::intersection::{
+    intersect_curves_subdivision, intersect_line_cubic, intersect_line_quadratic, intersect_lines,
+    Intersection,
+};
 use crate::math::segment::{Segment, TypedSegment};
 use crate::math::{EdgeSegment, Shape};
 
@@ -84,6 +87,14 @@ impl ForcedCorners {
     }
 }
 
+/// Add a split point if it's within valid range (not at endpoints).
+fn add_split_if_valid(splits: &mut [Vec<Vec<f32>>], c_idx: usize, e_idx: usize, t: f32) {
+    const EPS: f32 = 1e-4;
+    if t > EPS && t < 1.0 - EPS {
+        splits[c_idx][e_idx].push(t);
+    }
+}
+
 /// Resolves self-intersections in a shape by splitting segments.
 ///
 /// This function modifies the shape in-place by splitting intersecting segments
@@ -97,6 +108,7 @@ impl ForcedCorners {
 ///
 /// A `ForcedCorners` structure containing the indices of edges where forced
 /// color transitions should occur.
+#[allow(clippy::needless_range_loop)]
 pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
     let mut forced_corners = ForcedCorners::new();
 
@@ -126,20 +138,74 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                         continue;
                     }
 
-                    // Currently only handle Line-Line intersections
-                    if let (TypedSegment::Line(l1), TypedSegment::Line(l2)) =
-                        (edge1.as_segment().to_typed(), edge2.as_segment().to_typed())
-                    {
-                        if let Intersection::Point { t1, t2, .. } =
-                            intersect_lines(l1.p0, l1.p1, l2.p0, l2.p1)
-                        {
-                            // Ignore endpoint intersections (normal chain connections)
-                            const EPS: f32 = 1e-4;
-                            if t1 > EPS && t1 < 1.0 - EPS {
-                                splits[c1_idx][e1_idx].push(t1);
+                    // Handle all segment type combinations
+                    let typed1 = edge1.as_segment().to_typed();
+                    let typed2 = edge2.as_segment().to_typed();
+
+                    match (&typed1, &typed2) {
+                        // Line-Line
+                        (TypedSegment::Line(l1), TypedSegment::Line(l2)) => {
+                            if let Intersection::Point { t1, t2, .. } =
+                                intersect_lines(l1.p0, l1.p1, l2.p0, l2.p1)
+                            {
+                                add_split_if_valid(&mut splits, c1_idx, e1_idx, t1);
+                                add_split_if_valid(&mut splits, c2_idx, e2_idx, t2);
                             }
-                            if t2 > EPS && t2 < 1.0 - EPS {
-                                splits[c2_idx][e2_idx].push(t2);
+                        }
+
+                        // Line-Quadratic
+                        (TypedSegment::Line(l), TypedSegment::Quadratic(q)) => {
+                            for (t_l, t_q) in
+                                intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
+                            {
+                                add_split_if_valid(&mut splits, c1_idx, e1_idx, t_l);
+                                add_split_if_valid(&mut splits, c2_idx, e2_idx, t_q);
+                            }
+                        }
+                        (TypedSegment::Quadratic(q), TypedSegment::Line(l)) => {
+                            for (t_l, t_q) in
+                                intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
+                            {
+                                add_split_if_valid(&mut splits, c1_idx, e1_idx, t_q);
+                                add_split_if_valid(&mut splits, c2_idx, e2_idx, t_l);
+                            }
+                        }
+
+                        // Line-Cubic
+                        (TypedSegment::Line(l), TypedSegment::Cubic(c)) => {
+                            for (t_l, t_c) in
+                                intersect_line_cubic(l.p0, l.p1, c.p0, c.p1, c.p2, c.p3)
+                            {
+                                add_split_if_valid(&mut splits, c1_idx, e1_idx, t_l);
+                                add_split_if_valid(&mut splits, c2_idx, e2_idx, t_c);
+                            }
+                        }
+                        (TypedSegment::Cubic(c), TypedSegment::Line(l)) => {
+                            for (t_l, t_c) in
+                                intersect_line_cubic(l.p0, l.p1, c.p0, c.p1, c.p2, c.p3)
+                            {
+                                add_split_if_valid(&mut splits, c1_idx, e1_idx, t_c);
+                                add_split_if_valid(&mut splits, c2_idx, e2_idx, t_l);
+                            }
+                        }
+
+                        // Curve-Curve: use subdivision method
+                        _ => {
+                            let seg1 = edge1.as_segment();
+                            let seg2 = edge2.as_segment();
+                            let intersections = intersect_curves_subdivision(
+                                &|t| seg1.sample(t),
+                                edge1.bounds(),
+                                &|t| seg2.sample(t),
+                                edge2.bounds(),
+                                (0.0, 1.0),
+                                (0.0, 1.0),
+                                0.001,  // tolerance
+                                8,      // max depth
+                            );
+                            for (t1, t2) in intersections {
+                                add_split_if_valid(&mut splits, c1_idx, e1_idx, t1);
+                                add_split_if_valid(&mut splits, c2_idx, e2_idx, t2);
                             }
                         }
                     }
