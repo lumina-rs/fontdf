@@ -128,9 +128,31 @@ fn color_cornered_contour(contour: &mut Contour, corners: &[usize]) {
     let n = contour.edges.len();
     let num_corners = corners.len();
 
-    // Available colors for edge groups (we cycle through these)
-    // Using single-channel colors ensures maximum distinction
-    let group_colors = [EdgeColor::RED, EdgeColor::GREEN, EdgeColor::BLUE];
+    // Special case: if we have exactly 2 corners, we need special handling
+    if num_corners == 2 {
+        // With 2 corners, we have 2 edge groups
+        // Give them different colors, and make corner edges dual-colored
+        fix_two_corner_coloring(contour, corners);
+        return;
+    }
+
+    // For 3+ corners, use DUAL-CHANNEL colors (CYAN, MAGENTA, YELLOW).
+    // This ensures all 3 RGB channels are present at every corner.
+    //
+    // Single-channel colors (R, G, B) cause artifacts because at each corner
+    // only 2 channels have correct distances - the missing channel produces
+    // wedge-shaped artifacts extending from corners.
+    //
+    // Dual-channel colors fix this:
+    // - CYAN    = G + B
+    // - YELLOW  = R + G
+    // - MAGENTA = R + B
+    //
+    // Adjacent dual-channel colors share exactly one channel:
+    // - CYAN + YELLOW   = (G+B) + (R+G) = R+G+B ✓
+    // - YELLOW + MAGENTA = (R+G) + (R+B) = R+G+B ✓
+    // - MAGENTA + CYAN   = (R+B) + (G+B) = R+G+B ✓
+    let group_colors = [EdgeColor::CYAN, EdgeColor::YELLOW, EdgeColor::MAGENTA];
 
     // Color each edge group (edges between consecutive corners)
     for corner_idx in 0..num_corners {
@@ -145,25 +167,13 @@ fn color_cornered_contour(contour: &mut Contour, corners: &[usize]) {
             (start..n).chain(0..end).collect()
         };
 
-        // Choose color for this group
-        // We want adjacent groups to have different colors
+        // Choose color for this group - cycle through dual-channel colors
         let color = group_colors[corner_idx % 3];
 
         // Set color for all edges in this group
         for &idx in &edge_indices {
             contour.edges[idx].set_color(color);
         }
-    }
-
-    // Now handle corners: each corner should have edges of different colors meeting
-    // The above algorithm already ensures this by cycling through colors
-    // But we need to verify and fix any issues
-
-    // Special case: if we have exactly 2 corners, we need special handling
-    if num_corners == 2 {
-        // With 2 corners, we have 2 edge groups
-        // Give them different colors, and make corner edges dual-colored
-        fix_two_corner_coloring(contour, corners);
     }
 }
 
@@ -277,8 +287,9 @@ fn color_contour_optimized(
     // Each edge group is a node, corners define edges between nodes
     let num_groups = corners.len();
 
-    // Simple 3-coloring: assign colors in order
-    let colors = [EdgeColor::RED, EdgeColor::GREEN, EdgeColor::BLUE];
+    // Use dual-channel colors to ensure all 3 channels present at corners
+    // (See color_cornered_contour for detailed explanation)
+    let colors = [EdgeColor::CYAN, EdgeColor::YELLOW, EdgeColor::MAGENTA];
 
     for (group_idx, &(start_corner, _, _)) in corner_info.iter().enumerate() {
         let end_corner = if group_idx + 1 < num_groups {

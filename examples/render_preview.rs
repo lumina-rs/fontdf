@@ -23,7 +23,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let face = ttf_parser::Face::parse(&font_data, 0)?;
 
+    // Create output directory
+    std::fs::create_dir_all("output")?;
+
+    let generator = MsdfGenerator::new();
+
     // Generate MSDF for letter 'R' (good test case with curves and sharp corners)
+    println!("\n=== Generating 'R' ===");
     let ttf_shape = TtfShape::from_char(&face, 'R')
         .ok_or("Glyph 'R' not found")?;
 
@@ -33,18 +39,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_range(8.0)
         .with_format(DistanceFieldFormat::Msdf);
 
-    let generator = MsdfGenerator::new();
     let result = generator.generate(&mut shape, &config);
 
     println!("Generated {}x{} MSDF", result.bitmap.width(), result.bitmap.height());
 
-    // Create output directory
-    std::fs::create_dir_all("output")?;
-
     // Render the MSDF at different resolutions
-    render_at_scale(&result.bitmap, 1.0, "output/render_preview_1x.png")?;
-    render_at_scale(&result.bitmap, 2.0, "output/render_preview_2x.png")?;
-    render_at_scale(&result.bitmap, 4.0, "output/render_preview_4x.png")?;
+    render_at_scale(&result.bitmap, 1.0, "output/render_preview_R_1x.png")?;
+    render_at_scale(&result.bitmap, 2.0, "output/render_preview_R_2x.png")?;
+    render_at_scale(&result.bitmap, 4.0, "output/render_preview_R_4x.png")?;
 
     // Also save the raw MSDF
     #[cfg(feature = "image")]
@@ -55,8 +57,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
                 .ok_or("Failed to create image buffer")?;
 
-        img.save("output/render_preview_msdf.png")?;
-        println!("Saved raw MSDF to output/render_preview_msdf.png");
+        img.save("output/render_preview_R_msdf.png")?;
+        println!("Saved raw MSDF to output/render_preview_R_msdf.png");
+    }
+
+    // Generate MSDF for letter 'A' (test case for top clipping issue)
+    println!("\n=== Generating 'A' ===");
+    let ttf_shape_a = TtfShape::from_char(&face, 'A')
+        .ok_or("Glyph 'A' not found")?;
+
+    let mut shape_a = ttf_shape_a.into_shape_scaled(128.0);
+
+    let result_a = generator.generate(&mut shape_a, &config);
+
+    println!("Generated {}x{} MSDF", result_a.bitmap.width(), result_a.bitmap.height());
+
+    // Render the MSDF at different resolutions
+    render_at_scale(&result_a.bitmap, 1.0, "output/render_preview_A_1x.png")?;
+    render_at_scale(&result_a.bitmap, 2.0, "output/render_preview_A_2x.png")?;
+    render_at_scale(&result_a.bitmap, 4.0, "output/render_preview_A_4x.png")?;
+
+    // Also save the raw MSDF
+    #[cfg(feature = "image")]
+    {
+        use image::{ImageBuffer, Rgb};
+
+        let img: ImageBuffer<Rgb<u8>, _> =
+            ImageBuffer::from_raw(result_a.bitmap.width(), result_a.bitmap.height(), result_a.bitmap.data().to_vec())
+                .ok_or("Failed to create image buffer")?;
+
+        img.save("output/render_preview_A_msdf.png")?;
+        println!("Saved raw MSDF to output/render_preview_A_msdf.png");
+    }
+
+    // Generate MSDF for letter 'x' (test case for crossing artifacts)
+    println!("\n=== Generating 'x' ===");
+    let ttf_shape_x = TtfShape::from_char(&face, 'x')
+        .ok_or("Glyph 'x' not found")?;
+
+    let mut shape_x = ttf_shape_x.into_shape_scaled(128.0);
+
+    let result_x = generator.generate(&mut shape_x, &config);
+
+    println!("Generated {}x{} MSDF", result_x.bitmap.width(), result_x.bitmap.height());
+
+    render_at_scale(&result_x.bitmap, 1.0, "output/render_preview_x_1x.png")?;
+    render_at_scale(&result_x.bitmap, 2.0, "output/render_preview_x_2x.png")?;
+    render_at_scale(&result_x.bitmap, 4.0, "output/render_preview_x_4x.png")?;
+
+    #[cfg(feature = "image")]
+    {
+        use image::{ImageBuffer, Rgb};
+
+        let img: ImageBuffer<Rgb<u8>, _> =
+            ImageBuffer::from_raw(result_x.bitmap.width(), result_x.bitmap.height(), result_x.bitmap.data().to_vec())
+                .ok_or("Failed to create image buffer")?;
+
+        img.save("output/render_preview_x_msdf.png")?;
+        println!("Saved raw MSDF to output/render_preview_x_msdf.png");
     }
 
     Ok(())

@@ -357,17 +357,32 @@ impl MsdfGenerator {
         let padded_bounds = pixel_bounds.expand(range);
 
         // Compute bitmap dimensions (round up to ensure coverage)
-        let width = (padded_bounds.width().ceil() as u32).max(1);
-        let height = (padded_bounds.height().ceil() as u32).max(1);
+        // Use a small epsilon to avoid floating-point errors causing spurious rounding up
+        // (e.g., 32.0000001 becoming 33 instead of 32)
+        const EPSILON: f32 = 1e-4;
+        let width_f = padded_bounds.width();
+        let height_f = padded_bounds.height();
+        let width = if (width_f - width_f.round()).abs() < EPSILON {
+            width_f.round() as u32
+        } else {
+            width_f.ceil() as u32
+        }.max(1);
+        let height = if (height_f - height_f.round()).abs() < EPSILON {
+            height_f.round() as u32
+        } else {
+            height_f.ceil() as u32
+        }.max(1);
 
-        // The plane bounds are the glyph bounds expanded by range (in em units)
-        // This represents the actual quad that should be drawn
-        let range_em = range / em_size;
+        // plane_bounds must match the ACTUAL bitmap dimensions exactly.
+        // This ensures correct UV-to-screen mapping when rendering.
+        //
+        // The bitmap covers from padded_bounds.min to padded_bounds.min + (width, height).
+        // Convert these pixel coordinates back to em units for plane_bounds.
         let plane_bounds = PlaneBounds::new(
-            glyph_bounds.min.x - range_em,
-            glyph_bounds.min.y - range_em,
-            glyph_bounds.max.x + range_em,
-            glyph_bounds.max.y + range_em,
+            padded_bounds.min.x / em_size,
+            padded_bounds.min.y / em_size,
+            (padded_bounds.min.x + width as f32) / em_size,
+            (padded_bounds.min.y + height as f32) / em_size,
         );
 
         // Step 0: Pre-compute and cache winding for all contours
