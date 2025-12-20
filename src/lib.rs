@@ -89,7 +89,7 @@ pub use crate::core::{
 };
 
 pub use crate::math::{
-    Contour, CubicSegment, EdgeSegment, LineSegment, QuadraticSegment,
+    Contour, CubicSegment, EdgeColor, EdgeSegment, LineSegment, QuadraticSegment,
     Point2, Rect, Shape, ShapeError, SignedDistance, Winding,
 };
 
