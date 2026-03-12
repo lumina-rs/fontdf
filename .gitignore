@@ -1,11 +1,29 @@
+# Build artifacts
 /target
 
-# Example output files
+# Library crate — consumers use their own lock file
+Cargo.lock
+
+# macOS
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+.env.local
+
+# Example output
 /output/
 
-# Test fonts (download with scripts/download-test-fonts.sh)
+# Test fonts (downloaded by scripts/download-test-fonts.sh)
 /tests/fonts/*.ttf
 /tests/fonts/*.otf
 
-# Internal documentation (implementation plans, notes)
+# Internal documentation
 /docs/
