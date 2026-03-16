@@ -1,6 +1,7 @@
 //! Output bitmap for distance field data.
 
 use super::config::DistanceFieldFormat;
+use crate::Error;
 
 /// A bitmap containing distance field data.
 ///
@@ -23,9 +24,15 @@ pub struct Bitmap {
 
 impl Bitmap {
     /// Create a new bitmap filled with the "zero distance" value (128).
+    ///
+    /// # Panics
+    /// Panics if `width * height * channels` overflows `usize`.
     pub fn new(width: u32, height: u32, format: DistanceFieldFormat) -> Self {
         let channels = format.channels();
-        let size = (width as usize) * (height as usize) * channels;
+        let size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|s| s.checked_mul(channels))
+            .expect("bitmap dimensions overflow");
         let data = vec![128u8; size];
 
         Self {
@@ -38,24 +45,36 @@ impl Bitmap {
 
     /// Create a bitmap from existing data.
     ///
-    /// # Panics
-    /// Panics if data length doesn't match width * height * channels.
-    pub fn from_data(width: u32, height: u32, format: DistanceFieldFormat, data: Vec<u8>) -> Self {
-        let expected_size = (width as usize) * (height as usize) * format.channels();
-        assert_eq!(
-            data.len(),
-            expected_size,
-            "Data size {} doesn't match expected {}",
-            data.len(),
-            expected_size
-        );
+    /// Returns an error if data length doesn't match width * height * channels,
+    /// or if dimensions overflow.
+    pub fn from_data(
+        width: u32,
+        height: u32,
+        format: DistanceFieldFormat,
+        data: Vec<u8>,
+    ) -> crate::Result<Self> {
+        let expected_size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|s| s.checked_mul(format.channels()))
+            .ok_or_else(|| Error::invalid_config("dimensions", "bitmap dimensions overflow"))?;
 
-        Self {
+        if data.len() != expected_size {
+            return Err(Error::invalid_config(
+                "data",
+                format!(
+                    "bitmap data length {} does not match width * height * channels ({})",
+                    data.len(),
+                    expected_size
+                ),
+            ));
+        }
+
+        Ok(Self {
             width,
             height,
             data,
             format,
-        }
+        })
     }
 
     /// Get the width in pixels
@@ -191,23 +210,17 @@ impl Bitmap {
 
     /// Save to PNG file (requires `image` feature).
     #[cfg(feature = "image")]
-    pub fn save_png(&self, path: &std::path::Path) -> Result<(), image::ImageError> {
-        use image::{ImageBuffer, Rgba};
-
-        let rgba_data = self.to_rgba();
-        let img: ImageBuffer<Rgba<u8>, _> =
-            ImageBuffer::from_raw(self.width, self.height, rgba_data)
-                .expect("Failed to create image buffer");
-
-        img.save(path)
+    pub fn save_png(&self, path: &std::path::Path) -> crate::Result<()> {
+        let img = self.to_image()?;
+        img.save(path).map_err(|e| Error::image_with_source("failed to save PNG", e))
     }
 
     /// Convert to an image::RgbaImage (requires `image` feature).
     #[cfg(feature = "image")]
-    pub fn to_image(&self) -> image::RgbaImage {
+    pub fn to_image(&self) -> crate::Result<image::RgbaImage> {
         let rgba_data = self.to_rgba();
         image::ImageBuffer::from_raw(self.width, self.height, rgba_data)
-            .expect("Failed to create image buffer")
+            .ok_or_else(|| Error::image("failed to create image buffer"))
     }
 }
 

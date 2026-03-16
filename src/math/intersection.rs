@@ -285,7 +285,7 @@ fn deduplicate_intersections(intersections: &mut Vec<(f32, f32)>, tolerance: f32
         return;
     }
 
-    intersections.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    intersections.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut i = 0;
     while i < intersections.len() {

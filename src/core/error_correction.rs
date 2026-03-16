@@ -46,7 +46,10 @@ pub fn apply_error_correction(bitmap: &mut Bitmap, config: &ErrorCorrectionConfi
     }
 
     // Build a stencil of pixels that need correction
-    let mut stencil = vec![false; (width * height) as usize];
+    let Some(stencil_size) = (width as usize).checked_mul(height as usize) else {
+        return;
+    };
+    let mut stencil = vec![false; stencil_size];
 
     // Pass 1: Check orthogonal neighbors (left/right, up/down)
     for y in 0..height {

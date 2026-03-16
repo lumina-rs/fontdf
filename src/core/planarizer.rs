@@ -228,7 +228,7 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                 new_edge_idx += 1;
             } else {
                 // Sort and deduplicate split parameters
-                edge_splits.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                edge_splits.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 edge_splits.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
 
                 let mut current_segment = edge.as_segment().clone_box();
