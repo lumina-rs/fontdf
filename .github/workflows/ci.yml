@@ -12,6 +12,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Test fixtures are git-ignored (OFL fonts, ~45 MB); the integration
+      # tests include_bytes! them at compile time.
+      - name: Cache test fonts
+        id: font-cache
+        uses: actions/cache@v4
+        with:
+          path: tests/fonts
+          key: test-fonts-${{ hashFiles('scripts/download-test-fonts.sh') }}
+      - name: Download test fonts
+        if: steps.font-cache.outputs.cache-hit != 'true'
+        run: bash scripts/download-test-fonts.sh
       - run: cargo check --all-features
       - run: cargo test --all-features
       - run: cargo clippy --all-features -- -D warnings
