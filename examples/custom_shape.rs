@@ -8,10 +8,7 @@
 //! cargo run --example custom_shape --features "image"
 //! ```
 
-use fontdf::{
-    Contour, DistanceFieldFormat, MsdfConfig, MsdfGenerator,
-    Point2, Shape,
-};
+use fontdf::{Contour, DistanceFieldFormat, MsdfConfig, MsdfGenerator, Point2, Shape};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create a star shape manually
@@ -26,17 +23,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let generator = MsdfGenerator::new();
     let result = generator.generate(&mut shape, &config);
 
-    println!("Generated {}x{} MSDF for custom star shape",
-             result.bitmap.width(), result.bitmap.height());
+    println!(
+        "Generated {}x{} MSDF for custom star shape",
+        result.bitmap.width(),
+        result.bitmap.height()
+    );
 
     // Save as PNG
     #[cfg(feature = "image")]
     {
         use image::{ImageBuffer, Rgb};
 
-        let img: ImageBuffer<Rgb<u8>, _> =
-            ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
-                .ok_or("Failed to create image buffer")?;
+        let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
+            result.bitmap.width(),
+            result.bitmap.height(),
+            result.bitmap.data().to_vec(),
+        )
+        .ok_or("Failed to create image buffer")?;
 
         std::fs::create_dir_all("output")?;
         img.save("output/custom_shape_output.png")?;
@@ -57,7 +60,11 @@ fn create_star(points: usize, outer_radius: f32, inner_radius: f32, center: Poin
     let mut vertices = Vec::with_capacity(points * 2);
 
     for i in 0..(points * 2) {
-        let radius = if i % 2 == 0 { outer_radius } else { inner_radius };
+        let radius = if i % 2 == 0 {
+            outer_radius
+        } else {
+            inner_radius
+        };
         let angle = -PI / 2.0 + (i as f32) * angle_step;
 
         let x = center.x + radius * angle.cos();

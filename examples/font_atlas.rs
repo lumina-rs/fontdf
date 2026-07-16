@@ -11,8 +11,8 @@
 use std::fs;
 
 use fontdf::atlas::{Charset, FontAtlasGenerator};
-use fontdf::DistanceFieldFormat;
 use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::DistanceFieldFormat;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font
@@ -52,16 +52,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("\nSample glyph 'A':");
         println!("  Codepoint: {}", glyph.codepoint);
         println!("  Advance: {:.3} em", glyph.advance);
-        println!("  Plane bounds: left={:.3}, bottom={:.3}, right={:.3}, top={:.3}",
+        println!(
+            "  Plane bounds: left={:.3}, bottom={:.3}, right={:.3}, top={:.3}",
             glyph.plane_bounds.left,
             glyph.plane_bounds.bottom,
             glyph.plane_bounds.right,
-            glyph.plane_bounds.top);
-        println!("  Atlas bounds: ({:.1}, {:.1}) - ({:.1}, {:.1})",
+            glyph.plane_bounds.top
+        );
+        println!(
+            "  Atlas bounds: ({:.1}, {:.1}) - ({:.1}, {:.1})",
             glyph.atlas_bounds.left,
             glyph.atlas_bounds.bottom,
             glyph.atlas_bounds.right,
-            glyph.atlas_bounds.top);
+            glyph.atlas_bounds.top
+        );
     }
 
     Ok(())

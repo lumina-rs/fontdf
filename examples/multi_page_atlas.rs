@@ -14,8 +14,8 @@ use std::fs;
 
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::packing::Packing;
-use fontdf::DistanceFieldFormat;
 use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::DistanceFieldFormat;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Try to load a CJK font
@@ -49,7 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ]);
 
     let char_count = charset.chars().len();
-    println!("Generating multi-page atlas for {} characters...", char_count);
+    println!(
+        "Generating multi-page atlas for {} characters...",
+        char_count
+    );
     println!("  - Hiragana: U+3040-U+309F");
     println!("  - Katakana: U+30A0-U+30FF");
     println!("  - CJK sample: U+4E00-U+4E4F");
@@ -74,7 +77,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Show page breakdown
     for (i, page) in metadata.atlas.pages.iter().enumerate() {
-        let glyphs_on_page = metadata.glyphs.iter().filter(|g| g.page == i as u32).count();
+        let glyphs_on_page = metadata
+            .glyphs
+            .iter()
+            .filter(|g| g.page == i as u32)
+            .count();
         println!(
             "  Page {}: {}x{} ({} glyphs)",
             i, page.width, page.height, glyphs_on_page
@@ -129,7 +136,10 @@ fn demo_with_ascii() -> Result<(), Box<dyn std::error::Error>> {
     let charset = Charset::Latin1;
     let char_count = charset.chars().len();
 
-    println!("Generating multi-page atlas with {} Latin-1 characters...", char_count);
+    println!(
+        "Generating multi-page atlas with {} Latin-1 characters...",
+        char_count
+    );
     println!();
 
     // Use very small page size to force multiple pages
@@ -154,7 +164,10 @@ fn demo_with_ascii() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all("output")?;
     atlas.save("output/multi_page_demo")?;
 
-    println!("Saved to output/multi_page_demo.json and {} image(s)", atlas.page_count());
+    println!(
+        "Saved to output/multi_page_demo.json and {} image(s)",
+        atlas.page_count()
+    );
 
     Ok(())
 }

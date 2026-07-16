@@ -12,8 +12,8 @@
 use std::fs;
 
 use fontdf::core::median_u8;
-use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
 use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font
@@ -30,8 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate MSDF for letter 'R' (good test case with curves and sharp corners)
     println!("\n=== Generating 'R' ===");
-    let ttf_shape = TtfShape::from_char(&face, 'R')
-        .ok_or("Glyph 'R' not found")?;
+    let ttf_shape = TtfShape::from_char(&face, 'R').ok_or("Glyph 'R' not found")?;
 
     let mut shape = ttf_shape.into_shape_scaled(128.0);
 
@@ -41,7 +40,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let result = generator.generate(&mut shape, &config);
 
-    println!("Generated {}x{} MSDF", result.bitmap.width(), result.bitmap.height());
+    println!(
+        "Generated {}x{} MSDF",
+        result.bitmap.width(),
+        result.bitmap.height()
+    );
 
     // Render the MSDF at different resolutions
     render_at_scale(&result.bitmap, 1.0, "output/render_preview_R_1x.png")?;
@@ -53,9 +56,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         use image::{ImageBuffer, Rgb};
 
-        let img: ImageBuffer<Rgb<u8>, _> =
-            ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
-                .ok_or("Failed to create image buffer")?;
+        let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
+            result.bitmap.width(),
+            result.bitmap.height(),
+            result.bitmap.data().to_vec(),
+        )
+        .ok_or("Failed to create image buffer")?;
 
         img.save("output/render_preview_R_msdf.png")?;
         println!("Saved raw MSDF to output/render_preview_R_msdf.png");
@@ -63,14 +69,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate MSDF for letter 'A' (test case for top clipping issue)
     println!("\n=== Generating 'A' ===");
-    let ttf_shape_a = TtfShape::from_char(&face, 'A')
-        .ok_or("Glyph 'A' not found")?;
+    let ttf_shape_a = TtfShape::from_char(&face, 'A').ok_or("Glyph 'A' not found")?;
 
     let mut shape_a = ttf_shape_a.into_shape_scaled(128.0);
 
     let result_a = generator.generate(&mut shape_a, &config);
 
-    println!("Generated {}x{} MSDF", result_a.bitmap.width(), result_a.bitmap.height());
+    println!(
+        "Generated {}x{} MSDF",
+        result_a.bitmap.width(),
+        result_a.bitmap.height()
+    );
 
     // Render the MSDF at different resolutions
     render_at_scale(&result_a.bitmap, 1.0, "output/render_preview_A_1x.png")?;
@@ -82,9 +91,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         use image::{ImageBuffer, Rgb};
 
-        let img: ImageBuffer<Rgb<u8>, _> =
-            ImageBuffer::from_raw(result_a.bitmap.width(), result_a.bitmap.height(), result_a.bitmap.data().to_vec())
-                .ok_or("Failed to create image buffer")?;
+        let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
+            result_a.bitmap.width(),
+            result_a.bitmap.height(),
+            result_a.bitmap.data().to_vec(),
+        )
+        .ok_or("Failed to create image buffer")?;
 
         img.save("output/render_preview_A_msdf.png")?;
         println!("Saved raw MSDF to output/render_preview_A_msdf.png");
@@ -92,14 +104,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate MSDF for letter 'x' (test case for crossing artifacts)
     println!("\n=== Generating 'x' ===");
-    let ttf_shape_x = TtfShape::from_char(&face, 'x')
-        .ok_or("Glyph 'x' not found")?;
+    let ttf_shape_x = TtfShape::from_char(&face, 'x').ok_or("Glyph 'x' not found")?;
 
     let mut shape_x = ttf_shape_x.into_shape_scaled(128.0);
 
     let result_x = generator.generate(&mut shape_x, &config);
 
-    println!("Generated {}x{} MSDF", result_x.bitmap.width(), result_x.bitmap.height());
+    println!(
+        "Generated {}x{} MSDF",
+        result_x.bitmap.width(),
+        result_x.bitmap.height()
+    );
 
     render_at_scale(&result_x.bitmap, 1.0, "output/render_preview_x_1x.png")?;
     render_at_scale(&result_x.bitmap, 2.0, "output/render_preview_x_2x.png")?;
@@ -109,9 +124,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         use image::{ImageBuffer, Rgb};
 
-        let img: ImageBuffer<Rgb<u8>, _> =
-            ImageBuffer::from_raw(result_x.bitmap.width(), result_x.bitmap.height(), result_x.bitmap.data().to_vec())
-                .ok_or("Failed to create image buffer")?;
+        let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
+            result_x.bitmap.width(),
+            result_x.bitmap.height(),
+            result_x.bitmap.data().to_vec(),
+        )
+        .ok_or("Failed to create image buffer")?;
 
         img.save("output/render_preview_x_msdf.png")?;
         println!("Saved raw MSDF to output/render_preview_x_msdf.png");
@@ -164,8 +182,10 @@ fn render_at_scale(
         }
 
         output.save(output_path)?;
-        println!("Saved {}x{} preview to {}",
-                 output_width, output_height, output_path);
+        println!(
+            "Saved {}x{} preview to {}",
+            output_width, output_height, output_path
+        );
     }
 
     #[cfg(not(feature = "image"))]

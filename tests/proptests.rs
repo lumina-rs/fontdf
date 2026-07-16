@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 
-use fontdf::math::segment::{LineSegment, QuadraticSegment, CubicSegment, Segment};
-use fontdf::math::{Point2, Contour, Shape, SignedDistance, Rect};
+use fontdf::math::segment::{CubicSegment, LineSegment, QuadraticSegment, Segment};
+use fontdf::math::{Contour, Point2, Rect, Shape, SignedDistance};
 
 // --- Strategies ---
 

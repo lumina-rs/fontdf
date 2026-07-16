@@ -16,8 +16,8 @@
 
 use std::fs;
 
-use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
 use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
 
 /// Test characters from different CJK writing systems
 const CJK_TEST_CHARS: &[(char, &str)] = &[
@@ -25,19 +25,15 @@ const CJK_TEST_CHARS: &[(char, &str)] = &[
     ('中', "Chinese: zhōng (middle)"),
     ('文', "Chinese: wén (writing)"),
     ('字', "Chinese: zì (character)"),
-
     // Japanese Kanji (shared with Chinese)
     ('日', "Japanese Kanji: hi/nichi (sun/day)"),
     ('本', "Japanese Kanji: hon/moto (origin)"),
-
     // Japanese Hiragana
     ('あ', "Japanese Hiragana: a"),
     ('の', "Japanese Hiragana: no"),
-
     // Japanese Katakana
     ('ア', "Japanese Katakana: a"),
     ('ン', "Japanese Katakana: n"),
-
     // Korean Hangul
     ('한', "Korean Hangul: han"),
     ('글', "Korean Hangul: geul"),
@@ -46,9 +42,8 @@ const CJK_TEST_CHARS: &[(char, &str)] = &[
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load Noto Sans JP which supports CJK characters
     let font_path = "tests/fonts/NotoSansJP-Regular.otf";
-    let font_data = fs::read(font_path).map_err(|_| {
-        "CJK font not found. Run: ./scripts/download-test-fonts.sh"
-    })?;
+    let font_data = fs::read(font_path)
+        .map_err(|_| "CJK font not found. Run: ./scripts/download-test-fonts.sh")?;
 
     let face = ttf_parser::Face::parse(&font_data, 0)?;
 
@@ -95,12 +90,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             use image::{ImageBuffer, Rgb};
 
             // Create filename from Unicode code point
-            let filename = format!("output/cjk/U+{:04X}_{}.png", *ch as u32,
-                ch.to_string().chars().next().unwrap_or('_'));
+            let filename = format!(
+                "output/cjk/U+{:04X}_{}.png",
+                *ch as u32,
+                ch.to_string().chars().next().unwrap_or('_')
+            );
 
-            let img: ImageBuffer<Rgb<u8>, _> =
-                ImageBuffer::from_raw(result.bitmap.width(), result.bitmap.height(), result.bitmap.data().to_vec())
-                    .ok_or("Failed to create image buffer")?;
+            let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
+                result.bitmap.width(),
+                result.bitmap.height(),
+                result.bitmap.data().to_vec(),
+            )
+            .ok_or("Failed to create image buffer")?;
 
             img.save(&filename)?;
             println!("OK ({} contours) -> {}", contour_count, filename);
@@ -177,11 +178,7 @@ fn generate_combined_preview(
                 let g = result.bitmap.get_channel(x, y, 1);
                 let b = result.bitmap.get_channel(x, y, 2);
 
-                combined.put_pixel(
-                    x_offset + x,
-                    y_offset + y,
-                    Rgb([r, g, b])
-                );
+                combined.put_pixel(x_offset + x, y_offset + y, Rgb([r, g, b]));
             }
         }
     }

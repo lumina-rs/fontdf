@@ -81,10 +81,7 @@ fn test_no_kerning_monospace_font() {
 
     // Monospace fonts should not have kerning
     let kern_av = font_face.kerning_for_chars('A', 'V');
-    assert!(
-        kern_av.is_none(),
-        "Monospace font should not have kerning"
-    );
+    assert!(kern_av.is_none(), "Monospace font should not have kerning");
 }
 
 #[test]
@@ -93,14 +90,15 @@ fn test_kerning_pairs_extraction() {
     let font_face = FontFace::new(&face);
 
     // Get glyph IDs for ASCII letters
-    let glyph_ids: Vec<GlyphId> = "AVWT".chars()
-        .filter_map(|c| face.glyph_index(c))
-        .collect();
+    let glyph_ids: Vec<GlyphId> = "AVWT".chars().filter_map(|c| face.glyph_index(c)).collect();
 
     let pairs = font_face.kerning_pairs_for(&glyph_ids);
 
     // Source Sans should have multiple kerning pairs for these letters
-    assert!(!pairs.is_empty(), "Should find kerning pairs for A, V, W, T");
+    assert!(
+        !pairs.is_empty(),
+        "Should find kerning pairs for A, V, W, T"
+    );
 
     // Verify no duplicate pairs
     let mut seen = std::collections::HashSet::new();
@@ -276,18 +274,24 @@ fn test_font_atlas_multi_page() {
     let atlas = FontAtlasGenerator::new()
         .with_format(DistanceFieldFormat::Msdf)
         .with_em_size(48.0)
-        .with_max_size(128, 128)  // Very small to force overflow
+        .with_max_size(128, 128) // Very small to force overflow
         .with_padding(1)
         .generate(&font_source, Charset::Ascii)
         .expect("multi-page atlas generation should succeed");
 
     // Should have multiple pages
-    assert!(atlas.page_count() > 1, "Should use multiple pages with small page size");
+    assert!(
+        atlas.page_count() > 1,
+        "Should use multiple pages with small page size"
+    );
 
     // All glyphs should have valid page indices
     let metadata = atlas.metadata();
     for glyph in &metadata.glyphs {
-        assert!(glyph.page < atlas.page_count() as u32, "Page index should be valid");
+        assert!(
+            glyph.page < atlas.page_count() as u32,
+            "Page index should be valid"
+        );
     }
 }
 
@@ -333,7 +337,10 @@ fn test_atlas_metadata_json_contains_kerning() {
     let json = metadata.to_json_pretty().expect("serialization failed");
 
     // JSON should contain kerning array
-    assert!(json.contains("\"kerning\""), "JSON should contain kerning key");
+    assert!(
+        json.contains("\"kerning\""),
+        "JSON should contain kerning key"
+    );
 
     // Deserialize and verify
     let parsed: fontdf::atlas::AtlasMetadata =
@@ -391,7 +398,11 @@ fn test_plane_bounds_values() {
         .expect("atlas generation should succeed");
 
     let metadata = atlas.metadata();
-    let glyph = metadata.glyphs.iter().find(|g| g.codepoint == 'A' as u32).unwrap();
+    let glyph = metadata
+        .glyphs
+        .iter()
+        .find(|g| g.codepoint == 'A' as u32)
+        .unwrap();
 
     // Plane bounds should be in em units (roughly 0-1 range for most glyphs)
     let pb = &glyph.plane_bounds;
@@ -414,7 +425,11 @@ fn test_atlas_bounds_values() {
         .expect("atlas generation should succeed");
 
     let metadata = atlas.metadata();
-    let glyph = metadata.glyphs.iter().find(|g| g.codepoint == 'A' as u32).unwrap();
+    let glyph = metadata
+        .glyphs
+        .iter()
+        .find(|g| g.codepoint == 'A' as u32)
+        .unwrap();
 
     // Atlas bounds should be in pixels
     let ab = &glyph.atlas_bounds;

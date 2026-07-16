@@ -13,8 +13,8 @@
 use std::fs;
 
 use fontdf::atlas::{AtlasMetadata, Charset, FontAtlasGenerator, PackedGlyph};
-use fontdf::DistanceFieldFormat;
 use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::DistanceFieldFormat;
 
 /// Represents a positioned glyph ready for rendering.
 #[derive(Debug)]
@@ -110,7 +110,10 @@ impl<'a> TextLayout<'a> {
     }
 
     fn find_glyph(&self, codepoint: u32) -> Option<&PackedGlyph> {
-        self.metadata.glyphs.iter().find(|g| g.codepoint == codepoint)
+        self.metadata
+            .glyphs
+            .iter()
+            .find(|g| g.codepoint == codepoint)
     }
 
     fn find_kerning(&self, first: u32, second: u32) -> Option<f32> {
@@ -182,8 +185,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let c = text.chars().nth(i).unwrap_or('?');
         println!(
             "  '{}': pos=({:.1}, {:.1}) size=({:.1}x{:.1}) uv=[{:.3}, {:.3}, {:.3}, {:.3}] page={}",
-            c, inst.x, inst.y, inst.width, inst.height,
-            inst.uv[0], inst.uv[1], inst.uv[2], inst.uv[3],
+            c,
+            inst.x,
+            inst.y,
+            inst.width,
+            inst.height,
+            inst.uv[0],
+            inst.uv[1],
+            inst.uv[2],
+            inst.uv[3],
             inst.page
         );
     }

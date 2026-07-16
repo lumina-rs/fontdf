@@ -31,7 +31,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let range = 4.0;
 
     for c in ['A', 'R', 'g', 'y', 'o', 'x', 'X', 'B', 'O'] {
-        let glyph_id = font_source.glyph_id(c).ok_or(format!("Glyph '{}' not found", c))?;
+        let glyph_id = font_source
+            .glyph_id(c)
+            .ok_or(format!("Glyph '{}' not found", c))?;
 
         // Get bounds in em units (this is what lumina does)
         let bounds_em = font_source
@@ -71,13 +73,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let height_diff = (expected_height - actual_height).abs();
 
         println!("\n=== '{}' ===", c);
-        println!("Bounds (em): ({:.4}, {:.4}) to ({:.4}, {:.4})",
-                 bounds_em.min.x, bounds_em.min.y, bounds_em.max.x, bounds_em.max.y);
-        println!("plane_bounds: left={:.4}, bottom={:.4}, right={:.4}, top={:.4}",
-                 pb.left, pb.bottom, pb.right, pb.top);
-        println!("plane_bounds size (em): {:.4} x {:.4}", pb.width(), pb.height());
-        println!("Expected bitmap size: {:.2} x {:.2}", expected_width, expected_height);
-        println!("Actual bitmap size:   {} x {}", result.bitmap.width(), result.bitmap.height());
+        println!(
+            "Bounds (em): ({:.4}, {:.4}) to ({:.4}, {:.4})",
+            bounds_em.min.x, bounds_em.min.y, bounds_em.max.x, bounds_em.max.y
+        );
+        println!(
+            "plane_bounds: left={:.4}, bottom={:.4}, right={:.4}, top={:.4}",
+            pb.left, pb.bottom, pb.right, pb.top
+        );
+        println!(
+            "plane_bounds size (em): {:.4} x {:.4}",
+            pb.width(),
+            pb.height()
+        );
+        println!(
+            "Expected bitmap size: {:.2} x {:.2}",
+            expected_width, expected_height
+        );
+        println!(
+            "Actual bitmap size:   {} x {}",
+            result.bitmap.width(),
+            result.bitmap.height()
+        );
         println!("Difference: {:.4} x {:.4}", width_diff, height_diff);
 
         if width_diff > 0.01 || height_diff > 0.01 {
