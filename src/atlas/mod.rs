@@ -19,11 +19,11 @@
 //! atlas.save("my-font")?;
 //! ```
 
-pub mod types;
 pub mod generator;
+pub mod types;
 
 // Re-export types
+pub use generator::{Charset, FontAtlasGenerator, GeneratedAtlas};
 pub use types::{
     AtlasBounds, AtlasInfo, AtlasMetadata, FontMetricsEm, KerningPairEm, PackedGlyph, PageInfo,
 };
-pub use generator::{Charset, FontAtlasGenerator, GeneratedAtlas};

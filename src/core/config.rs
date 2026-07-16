@@ -161,7 +161,10 @@ impl MsdfConfig {
         }
         if let Some(scale) = self.scale {
             if scale <= 0.0 || scale.is_nan() || scale.is_infinite() {
-                return Err(Error::invalid_config("scale", "must be positive and finite"));
+                return Err(Error::invalid_config(
+                    "scale",
+                    "must be positive and finite",
+                ));
             }
         }
         if let Some((tx, ty)) = self.translate {

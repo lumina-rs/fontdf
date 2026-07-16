@@ -29,10 +29,7 @@ pub enum Intersection {
 /// Calculate intersection between two line segments.
 ///
 /// Uses standard line intersection formula.
-pub fn intersect_lines(
-    p1: Point2, p2: Point2,
-    p3: Point2, p4: Point2
-) -> Intersection {
+pub fn intersect_lines(p1: Point2, p2: Point2, p3: Point2, p4: Point2) -> Intersection {
     let d1 = p2 - p1;
     let d2 = p4 - p3;
 
@@ -643,19 +640,23 @@ mod tests {
     fn test_curve_curve_intersection() {
         // Two quadratics that cross in an X pattern
         // q1: arc from bottom-left to bottom-right, peaking in middle
-        let q1 = |t: f32| eval_quadratic(
-            Point2::new(0.0, 0.0),
-            Point2::new(5.0, 10.0),  // control point
-            Point2::new(10.0, 0.0),
-            t,
-        );
+        let q1 = |t: f32| {
+            eval_quadratic(
+                Point2::new(0.0, 0.0),
+                Point2::new(5.0, 10.0), // control point
+                Point2::new(10.0, 0.0),
+                t,
+            )
+        };
         // q2: arc from top-left to top-right, dipping in middle
-        let q2 = |t: f32| eval_quadratic(
-            Point2::new(0.0, 6.0),
-            Point2::new(5.0, -4.0),  // control point below both endpoints
-            Point2::new(10.0, 6.0),
-            t,
-        );
+        let q2 = |t: f32| {
+            eval_quadratic(
+                Point2::new(0.0, 6.0),
+                Point2::new(5.0, -4.0), // control point below both endpoints
+                Point2::new(10.0, 6.0),
+                t,
+            )
+        };
 
         // Compute accurate bounds using our helper
         let bounds1 = compute_bounds(&q1, 0.0, 1.0);
@@ -676,8 +677,8 @@ mod tests {
             bounds2,
             (0.0, 1.0),
             (0.0, 1.0),
-            0.1,   // tolerance in coordinate space
-            12,    // enough depth
+            0.1, // tolerance in coordinate space
+            12,  // enough depth
         );
 
         // Should find 2 intersections where the curves cross
@@ -692,18 +693,22 @@ mod tests {
     #[test]
     fn test_curve_curve_no_intersection() {
         // Two quadratics that don't cross
-        let q1 = |t: f32| eval_quadratic(
-            Point2::new(0.0, 10.0),
-            Point2::new(5.0, 20.0),
-            Point2::new(10.0, 10.0),
-            t,
-        );
-        let q2 = |t: f32| eval_quadratic(
-            Point2::new(0.0, 0.0),
-            Point2::new(5.0, 5.0),
-            Point2::new(10.0, 0.0),
-            t,
-        );
+        let q1 = |t: f32| {
+            eval_quadratic(
+                Point2::new(0.0, 10.0),
+                Point2::new(5.0, 20.0),
+                Point2::new(10.0, 10.0),
+                t,
+            )
+        };
+        let q2 = |t: f32| {
+            eval_quadratic(
+                Point2::new(0.0, 0.0),
+                Point2::new(5.0, 5.0),
+                Point2::new(10.0, 0.0),
+                t,
+            )
+        };
 
         let bounds1 = Rect::new(Point2::new(0.0, 10.0), Point2::new(10.0, 20.0));
         let bounds2 = Rect::new(Point2::new(0.0, 0.0), Point2::new(10.0, 5.0));

@@ -270,7 +270,11 @@ fn color_contour_optimized(
 
     let n = contour.edges.len();
     for &corner_idx in &corners {
-        let prev_idx = if corner_idx == 0 { n - 1 } else { corner_idx - 1 };
+        let prev_idx = if corner_idx == 0 {
+            n - 1
+        } else {
+            corner_idx - 1
+        };
         let dir_in = contour.edges[prev_idx].direction(1.0);
         let dir_out = contour.edges[corner_idx].direction(0.0);
         let angle = compute_corner_angle(dir_in, dir_out);

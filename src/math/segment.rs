@@ -5,8 +5,8 @@
 //! needed for SDF generation: computing the signed distance from an arbitrary
 //! point to the segment.
 
-use glam::Vec2;
 use super::{Point2, SignedDistance};
+use glam::Vec2;
 
 /// Enum wrapper for concrete segment types.
 ///
@@ -37,21 +37,53 @@ pub struct EdgeColor {
 
 impl EdgeColor {
     /// Black (no channels) - used for initialization
-    pub const BLACK: Self = Self { red: false, green: false, blue: false };
+    pub const BLACK: Self = Self {
+        red: false,
+        green: false,
+        blue: false,
+    };
     /// Red channel only
-    pub const RED: Self = Self { red: true, green: false, blue: false };
+    pub const RED: Self = Self {
+        red: true,
+        green: false,
+        blue: false,
+    };
     /// Green channel only
-    pub const GREEN: Self = Self { red: false, green: true, blue: false };
+    pub const GREEN: Self = Self {
+        red: false,
+        green: true,
+        blue: false,
+    };
     /// Blue channel only
-    pub const BLUE: Self = Self { red: false, green: false, blue: true };
+    pub const BLUE: Self = Self {
+        red: false,
+        green: false,
+        blue: true,
+    };
     /// Yellow (red + green)
-    pub const YELLOW: Self = Self { red: true, green: true, blue: false };
+    pub const YELLOW: Self = Self {
+        red: true,
+        green: true,
+        blue: false,
+    };
     /// Cyan (green + blue)
-    pub const CYAN: Self = Self { red: false, green: true, blue: true };
+    pub const CYAN: Self = Self {
+        red: false,
+        green: true,
+        blue: true,
+    };
     /// Magenta (red + blue)
-    pub const MAGENTA: Self = Self { red: true, green: false, blue: true };
+    pub const MAGENTA: Self = Self {
+        red: true,
+        green: false,
+        blue: true,
+    };
     /// White (all channels)
-    pub const WHITE: Self = Self { red: true, green: true, blue: true };
+    pub const WHITE: Self = Self {
+        red: true,
+        green: true,
+        blue: true,
+    };
 
     /// Create from RGB booleans
     #[inline]
@@ -98,7 +130,13 @@ pub trait Segment {
     fn bounds(&self) -> super::Rect;
 
     /// Split the segment at parameter t, returning two segments.
-    fn split_at(&self, t: f32) -> (Box<dyn Segment + Send + Sync>, Box<dyn Segment + Send + Sync>);
+    fn split_at(
+        &self,
+        t: f32,
+    ) -> (
+        Box<dyn Segment + Send + Sync>,
+        Box<dyn Segment + Send + Sync>,
+    );
 
     /// Convert to enum for pattern matching.
     fn to_typed(&self) -> TypedSegment;
@@ -219,7 +257,13 @@ impl Segment for LineSegment {
         super::Rect::new(self.p0.min(self.p1), self.p0.max(self.p1))
     }
 
-    fn split_at(&self, t: f32) -> (Box<dyn Segment + Send + Sync>, Box<dyn Segment + Send + Sync>) {
+    fn split_at(
+        &self,
+        t: f32,
+    ) -> (
+        Box<dyn Segment + Send + Sync>,
+        Box<dyn Segment + Send + Sync>,
+    ) {
         let mid = self.sample(t);
         (
             Box::new(LineSegment::with_color(self.p0, mid, self.color)),
@@ -435,7 +479,13 @@ impl Segment for QuadraticSegment {
         bounds
     }
 
-    fn split_at(&self, t: f32) -> (Box<dyn Segment + Send + Sync>, Box<dyn Segment + Send + Sync>) {
+    fn split_at(
+        &self,
+        t: f32,
+    ) -> (
+        Box<dyn Segment + Send + Sync>,
+        Box<dyn Segment + Send + Sync>,
+    ) {
         // De Casteljau subdivision
         let p01 = self.p0.lerp(self.p1, t);
         let p12 = self.p1.lerp(self.p2, t);
@@ -486,8 +536,20 @@ impl CubicSegment {
 
     /// Create with explicit color
     #[inline]
-    pub const fn with_color(p0: Point2, p1: Point2, p2: Point2, p3: Point2, color: EdgeColor) -> Self {
-        Self { p0, p1, p2, p3, color }
+    pub const fn with_color(
+        p0: Point2,
+        p1: Point2,
+        p2: Point2,
+        p3: Point2,
+        color: EdgeColor,
+    ) -> Self {
+        Self {
+            p0,
+            p1,
+            p2,
+            p3,
+            color,
+        }
     }
 }
 
@@ -501,8 +563,14 @@ impl Segment for CubicSegment {
         let t3 = t2 * t;
 
         Point2::new(
-            mt3 * self.p0.x + 3.0 * mt2 * t * self.p1.x + 3.0 * mt * t2 * self.p2.x + t3 * self.p3.x,
-            mt3 * self.p0.y + 3.0 * mt2 * t * self.p1.y + 3.0 * mt * t2 * self.p2.y + t3 * self.p3.y,
+            mt3 * self.p0.x
+                + 3.0 * mt2 * t * self.p1.x
+                + 3.0 * mt * t2 * self.p2.x
+                + t3 * self.p3.x,
+            mt3 * self.p0.y
+                + 3.0 * mt2 * t * self.p1.y
+                + 3.0 * mt * t2 * self.p2.y
+                + t3 * self.p3.y,
         )
     }
 
@@ -557,8 +625,12 @@ impl Segment for CubicSegment {
             // B'(t)
             let mt = 1.0 - t;
             let deriv = Vec2::new(
-                3.0 * mt * mt * a.x + 6.0 * mt * t * (a.x + b.x) + 3.0 * t * t * (a.x + 2.0 * b.x + c.x),
-                3.0 * mt * mt * a.y + 6.0 * mt * t * (a.y + b.y) + 3.0 * t * t * (a.y + 2.0 * b.y + c.y),
+                3.0 * mt * mt * a.x
+                    + 6.0 * mt * t * (a.x + b.x)
+                    + 3.0 * t * t * (a.x + 2.0 * b.x + c.x),
+                3.0 * mt * mt * a.y
+                    + 6.0 * mt * t * (a.y + b.y)
+                    + 3.0 * t * t * (a.y + 2.0 * b.y + c.y),
             );
 
             // B''(t)
@@ -636,10 +708,7 @@ impl Segment for CubicSegment {
 
     fn bounds(&self) -> super::Rect {
         // For cubic Bézier, we need to find roots of the derivative
-        let mut bounds = super::Rect::new(
-            self.p0.min(self.p3),
-            self.p0.max(self.p3),
-        );
+        let mut bounds = super::Rect::new(self.p0.min(self.p3), self.p0.max(self.p3));
 
         // Find extrema by solving B'(t) = 0 for each component
         // B'(t) = 3[(1-t)²(P1-P0) + 2(1-t)t(P2-P1) + t²(P3-P2)]
@@ -685,7 +754,13 @@ impl Segment for CubicSegment {
         bounds
     }
 
-    fn split_at(&self, t: f32) -> (Box<dyn Segment + Send + Sync>, Box<dyn Segment + Send + Sync>) {
+    fn split_at(
+        &self,
+        t: f32,
+    ) -> (
+        Box<dyn Segment + Send + Sync>,
+        Box<dyn Segment + Send + Sync>,
+    ) {
         // De Casteljau subdivision
         let p01 = self.p0.lerp(self.p1, t);
         let p12 = self.p1.lerp(self.p2, t);
@@ -695,8 +770,12 @@ impl Segment for CubicSegment {
         let p0123 = p012.lerp(p123, t);
 
         (
-            Box::new(CubicSegment::with_color(self.p0, p01, p012, p0123, self.color)),
-            Box::new(CubicSegment::with_color(p0123, p123, p23, self.p3, self.color)),
+            Box::new(CubicSegment::with_color(
+                self.p0, p01, p012, p0123, self.color,
+            )),
+            Box::new(CubicSegment::with_color(
+                p0123, p123, p23, self.p3, self.color,
+            )),
         )
     }
 

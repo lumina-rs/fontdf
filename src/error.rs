@@ -13,10 +13,7 @@ use std::path::PathBuf;
 #[allow(missing_docs)] // Struct variant fields don't need individual docs
 pub enum Error {
     /// Font file could not be read.
-    FontRead {
-        path: PathBuf,
-        source: io::Error,
-    },
+    FontRead { path: PathBuf, source: io::Error },
 
     /// Font file could not be parsed.
     FontParse {
@@ -31,9 +28,7 @@ pub enum Error {
     },
 
     /// Shape validation failed.
-    InvalidShape {
-        message: String,
-    },
+    InvalidShape { message: String },
 
     /// Configuration is invalid.
     InvalidConfig {
@@ -48,10 +43,7 @@ pub enum Error {
     },
 
     /// Atlas operation failed due to size mismatch.
-    AtlasSizeMismatch {
-        expected: usize,
-        actual: usize,
-    },
+    AtlasSizeMismatch { expected: usize, actual: usize },
 
     /// Image encoding or writing failed.
     #[cfg(feature = "image")]
@@ -61,10 +53,7 @@ pub enum Error {
     },
 
     /// Output file could not be written.
-    OutputWrite {
-        path: PathBuf,
-        source: io::Error,
-    },
+    OutputWrite { path: PathBuf, source: io::Error },
 
     /// Invalid format string provided.
     InvalidFormat {
@@ -73,27 +62,26 @@ pub enum Error {
     },
 
     /// Shape validation failed.
-    ShapeValidation {
-        source: crate::math::ShapeError,
-    },
+    ShapeValidation { source: crate::math::ShapeError },
 
     /// Serialization failed.
     #[cfg(feature = "serde")]
-    Serialization {
-        message: String,
-    },
+    Serialization { message: String },
 
     /// Invalid argument provided.
-    InvalidArgument {
-        message: String,
-    },
+    InvalidArgument { message: String },
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::FontRead { path, source } => {
-                write!(f, "failed to read font file '{}': {}", path.display(), source)
+                write!(
+                    f,
+                    "failed to read font file '{}': {}",
+                    path.display(),
+                    source
+                )
             }
             Error::FontParse { path, message } => {
                 if let Some(p) = path {
@@ -102,20 +90,24 @@ impl fmt::Display for Error {
                     write!(f, "failed to parse font: {}", message)
                 }
             }
-            Error::GlyphNotFound { character, glyph_id } => {
-                match (character, glyph_id) {
-                    (Some(c), _) => write!(f, "glyph not found for character '{}'", c),
-                    (_, Some(id)) => write!(f, "glyph not found for id {}", id),
-                    _ => write!(f, "glyph not found"),
-                }
-            }
+            Error::GlyphNotFound {
+                character,
+                glyph_id,
+            } => match (character, glyph_id) {
+                (Some(c), _) => write!(f, "glyph not found for character '{}'", c),
+                (_, Some(id)) => write!(f, "glyph not found for id {}", id),
+                _ => write!(f, "glyph not found"),
+            },
             Error::InvalidShape { message } => {
                 write!(f, "invalid shape: {}", message)
             }
             Error::InvalidConfig { field, message } => {
                 write!(f, "invalid config for '{}': {}", field, message)
             }
-            Error::AtlasFull { requested_width, requested_height } => {
+            Error::AtlasFull {
+                requested_width,
+                requested_height,
+            } => {
                 write!(
                     f,
                     "atlas is full, cannot fit {}x{} region",

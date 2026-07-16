@@ -16,9 +16,9 @@
 //! 2. After per-contour coloring, coordinating colors at cross-contour intersections
 //! 3. Ensuring all 3 channels meet at each intersection point
 
-use crate::math::{Point2, Shape, Winding};
 use super::planarizer::ForcedCorners;
 use crate::math::segment::EdgeColor;
+use crate::math::{Point2, Shape, Winding};
 
 /// Check if a shape has overlapping same-winding contours that need special handling.
 ///
@@ -97,11 +97,15 @@ struct CornerEdge {
 }
 
 /// Group forced corners that are at the same spatial location.
-fn group_corners_by_location(shape: &Shape, forced_corners: &ForcedCorners) -> Vec<Vec<CornerEdge>> {
+fn group_corners_by_location(
+    shape: &Shape,
+    forced_corners: &ForcedCorners,
+) -> Vec<Vec<CornerEdge>> {
     let mut corners: Vec<CornerEdge> = Vec::new();
 
     for idx in forced_corners.iter() {
-        if idx.contour < shape.contours.len() && idx.edge < shape.contours[idx.contour].edges.len() {
+        if idx.contour < shape.contours.len() && idx.edge < shape.contours[idx.contour].edges.len()
+        {
             let edge = &shape.contours[idx.contour].edges[idx.edge];
             corners.push(CornerEdge {
                 contour_idx: idx.contour,
@@ -137,7 +141,13 @@ fn group_corners_by_location(shape: &Shape, forced_corners: &ForcedCorners) -> V
         }
 
         // Only keep groups with edges from different contours
-        if group.iter().map(|c| c.contour_idx).collect::<std::collections::HashSet<_>>().len() > 1 {
+        if group
+            .iter()
+            .map(|c| c.contour_idx)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            > 1
+        {
             groups.push(group);
         }
     }
@@ -153,7 +163,8 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
     let mut has_blue = false;
 
     // Also collect edges by contour
-    let mut edges_by_contour: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let mut edges_by_contour: std::collections::HashMap<usize, Vec<usize>> =
+        std::collections::HashMap::new();
 
     for corner in group {
         let edge = &shape.contours[corner.contour_idx].edges[corner.edge_idx];
@@ -179,7 +190,7 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
         (false, _, _) => EdgeColor::MAGENTA, // R+B, adds R
         (_, false, _) => EdgeColor::CYAN,    // G+B, adds G
         (_, _, false) => EdgeColor::YELLOW,  // R+G, adds B
-        _ => return, // All covered
+        _ => return,                         // All covered
     };
 
     // Find an edge to recolor - prefer edges from contours with multiple edges in the group
@@ -258,7 +269,8 @@ pub fn find_connected_contour_groups(shape: &mut Shape) -> Vec<Vec<usize>> {
     }
 
     // Build groups from union-find
-    let mut group_map: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let mut group_map: std::collections::HashMap<usize, Vec<usize>> =
+        std::collections::HashMap::new();
     for i in 0..n {
         let root = find(&mut parent, i);
         group_map.entry(root).or_default().push(i);
@@ -277,10 +289,10 @@ mod tests {
         // For positive area (CW): go up on left, right on top, down on right, left on bottom
         // Path: bottom-left -> top-left -> top-right -> bottom-right -> bottom-left
         let mut c = Contour::new();
-        c.add_line(Point2::new(x, y), Point2::new(x, y + size));         // left side: up
+        c.add_line(Point2::new(x, y), Point2::new(x, y + size)); // left side: up
         c.add_line(Point2::new(x, y + size), Point2::new(x + size, y + size)); // top: left to right
         c.add_line(Point2::new(x + size, y + size), Point2::new(x + size, y)); // right side: down
-        c.add_line(Point2::new(x + size, y), Point2::new(x, y));         // bottom: right to left
+        c.add_line(Point2::new(x + size, y), Point2::new(x, y)); // bottom: right to left
         c
     }
 
@@ -309,7 +321,7 @@ mod tests {
         // Three contours: two overlapping, one separate
         let mut shape = Shape::new();
         shape.add_contour(make_square_contour_cw(0.0, 0.0, 10.0));
-        shape.add_contour(make_square_contour_cw(5.0, 0.0, 10.0));  // Overlaps with 0
+        shape.add_contour(make_square_contour_cw(5.0, 0.0, 10.0)); // Overlaps with 0
         shape.add_contour(make_square_contour_cw(50.0, 0.0, 10.0)); // Separate
 
         let groups = find_connected_contour_groups(&mut shape);

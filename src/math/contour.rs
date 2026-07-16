@@ -4,8 +4,8 @@
 //! Font glyphs are made up of one or more contours (e.g., the letter 'O'
 //! has two contours: the outer ring and the inner hole).
 
+use super::segment::{CubicSegment, EdgeColor, LineSegment, QuadraticSegment, Segment};
 use super::{Point2, Rect, SignedDistance};
-use super::segment::{Segment, LineSegment, QuadraticSegment, CubicSegment, EdgeColor};
 use glam::Vec2;
 
 /// Winding direction of a contour.
@@ -150,12 +150,14 @@ impl Contour {
 
     /// Add a quadratic Bézier segment
     pub fn add_quadratic(&mut self, p0: Point2, p1: Point2, p2: Point2) {
-        self.edges.push(EdgeSegment::Quadratic(QuadraticSegment::new(p0, p1, p2)));
+        self.edges
+            .push(EdgeSegment::Quadratic(QuadraticSegment::new(p0, p1, p2)));
     }
 
     /// Add a cubic Bézier segment
     pub fn add_cubic(&mut self, p0: Point2, p1: Point2, p2: Point2, p3: Point2) {
-        self.edges.push(EdgeSegment::Cubic(CubicSegment::new(p0, p1, p2, p3)));
+        self.edges
+            .push(EdgeSegment::Cubic(CubicSegment::new(p0, p1, p2, p3)));
     }
 
     /// Add an edge segment directly
@@ -258,7 +260,9 @@ impl Contour {
         //
         // We want standard MSDF convention: inside = positive, outside = negative.
         // So we flip the sign for CCW contours to make inside positive.
-        let winding = self.cached_winding.unwrap_or_else(|| self.compute_winding());
+        let winding = self
+            .cached_winding
+            .unwrap_or_else(|| self.compute_winding());
 
         if winding == Winding::CounterClockwise {
             // Flip sign for CCW contours to maintain inside = positive
@@ -325,15 +329,15 @@ impl Contour {
         // Reverse each edge's direction by swapping its points
         for edge in &mut self.edges {
             *edge = match edge {
-                EdgeSegment::Line(l) => EdgeSegment::Line(LineSegment::with_color(
-                    l.p1, l.p0, l.color,
-                )),
-                EdgeSegment::Quadratic(q) => EdgeSegment::Quadratic(QuadraticSegment::with_color(
-                    q.p2, q.p1, q.p0, q.color,
-                )),
-                EdgeSegment::Cubic(c) => EdgeSegment::Cubic(CubicSegment::with_color(
-                    c.p3, c.p2, c.p1, c.p0, c.color,
-                )),
+                EdgeSegment::Line(l) => {
+                    EdgeSegment::Line(LineSegment::with_color(l.p1, l.p0, l.color))
+                }
+                EdgeSegment::Quadratic(q) => {
+                    EdgeSegment::Quadratic(QuadraticSegment::with_color(q.p2, q.p1, q.p0, q.color))
+                }
+                EdgeSegment::Cubic(c) => {
+                    EdgeSegment::Cubic(CubicSegment::with_color(c.p3, c.p2, c.p1, c.p0, c.color))
+                }
             };
         }
 
@@ -403,7 +407,7 @@ mod tests {
         let mut c = make_square_contour();
         let original_winding = c.winding(); // Computes and caches
         c.reverse(); // Should flip the cached winding
-        // The cached winding should now be the opposite
+                     // The cached winding should now be the opposite
         let reversed_winding = c.cached_winding().expect("winding should be cached");
         assert_ne!(original_winding, reversed_winding);
     }

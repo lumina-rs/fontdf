@@ -105,7 +105,11 @@ impl SignedDistance {
 
         // Distances are similar - use dot product as tie-breaker
         // Higher dot = more perpendicular = better distance estimate
-        other.dot.abs().partial_cmp(&self.dot.abs()).unwrap_or(Ordering::Equal)
+        other
+            .dot
+            .abs()
+            .partial_cmp(&self.dot.abs())
+            .unwrap_or(Ordering::Equal)
     }
 }
 

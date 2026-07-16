@@ -53,12 +53,12 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
-pub mod error;
-pub mod math;
 pub mod core;
+pub mod error;
+pub mod font;
+pub mod math;
 pub mod metrics;
 pub mod packing;
-pub mod font;
 
 #[cfg(feature = "swash")]
 pub mod swash_bridge;
@@ -89,8 +89,8 @@ pub use crate::core::{
 };
 
 pub use crate::math::{
-    Contour, CubicSegment, EdgeColor, EdgeSegment, LineSegment, QuadraticSegment,
-    Point2, Rect, Shape, ShapeError, SignedDistance, Winding,
+    Contour, CubicSegment, EdgeColor, EdgeSegment, LineSegment, Point2, QuadraticSegment, Rect,
+    Shape, ShapeError, SignedDistance, Winding,
 };
 
 pub use crate::metrics::{

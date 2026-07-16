@@ -63,11 +63,11 @@ impl Charset {
     pub fn chars(&self) -> Vec<char> {
         match self {
             Charset::Ascii => (' '..='~').collect(),
-            Charset::Latin1 => (' '..='\u{00FF}').filter(|c| !c.is_control() || *c == ' ').collect(),
+            Charset::Latin1 => (' '..='\u{00FF}')
+                .filter(|c| !c.is_control() || *c == ' ')
+                .collect(),
             Charset::Custom(chars) => chars.clone(),
-            Charset::Ranges(ranges) => {
-                ranges.iter().flat_map(|r| r.clone()).collect()
-            }
+            Charset::Ranges(ranges) => ranges.iter().flat_map(|r| r.clone()).collect(),
         }
     }
 
@@ -167,22 +167,14 @@ impl FontAtlasGenerator {
     }
 
     /// Generate an atlas from a font source and character set.
-    pub fn generate(
-        &self,
-        font: &impl FontSource,
-        charset: Charset,
-    ) -> Result<GeneratedAtlas> {
+    pub fn generate(&self, font: &impl FontSource, charset: Charset) -> Result<GeneratedAtlas> {
         let chars = charset.chars();
         let metrics = font.metrics();
         let units_per_em = font.units_per_em() as f32;
 
         let generator = MsdfGenerator::new();
-        let mut packer = MultiPagePacker::new(
-            self.packing,
-            self.max_width,
-            self.max_height,
-            self.padding,
-        );
+        let mut packer =
+            MultiPagePacker::new(self.packing, self.max_width, self.max_height, self.padding);
 
         // First pass: generate all glyph bitmaps and collect data
         let mut glyph_data: Vec<GlyphGenData> = Vec::new();
@@ -192,7 +184,8 @@ impl FontAtlasGenerator {
                 continue;
             };
 
-            let advance_em = font.advance(glyph_id)
+            let advance_em = font
+                .advance(glyph_id)
                 .map(|a| a as f32 / units_per_em)
                 .unwrap_or(0.0);
 
@@ -285,7 +278,7 @@ impl FontAtlasGenerator {
             .iter()
             .enumerate()
             .map(|(i, _)| PageInfo {
-                index: i as u32,
+                index: u32::try_from(i).unwrap_or(u32::MAX),
                 width: self.max_width,
                 height: self.max_height,
                 image: String::new(), // Will be set when saving
@@ -295,12 +288,16 @@ impl FontAtlasGenerator {
         let glyphs: Vec<PackedGlyph> = packed_glyphs
             .iter()
             .map(|(data, rect)| {
-                let atlas_bounds = rect.map(|r| AtlasBounds::from_pos_size(
-                    r.x as f32,
-                    r.y as f32,
-                    r.width as f32,
-                    r.height as f32,
-                )).unwrap_or_default();
+                let atlas_bounds = rect
+                    .map(|r| {
+                        AtlasBounds::from_pos_size(
+                            r.x as f32,
+                            r.y as f32,
+                            r.width as f32,
+                            r.height as f32,
+                        )
+                    })
+                    .unwrap_or_default();
 
                 PackedGlyph {
                     codepoint: data.codepoint,
@@ -398,7 +395,10 @@ impl GeneratedAtlas {
 
     /// Look up a glyph by codepoint.
     pub fn get_glyph(&self, codepoint: u32) -> Option<&PackedGlyph> {
-        self.metadata.glyphs.iter().find(|g| g.codepoint == codepoint)
+        self.metadata
+            .glyphs
+            .iter()
+            .find(|g| g.codepoint == codepoint)
     }
 
     /// Save atlas to files.
@@ -406,7 +406,7 @@ impl GeneratedAtlas {
     /// Creates `{base_name}.json` and `{base_name}_0.png`, `{base_name}_1.png`, etc.
     #[cfg(feature = "image")]
     pub fn save(&mut self, base_name: impl AsRef<Path>) -> Result<()> {
-        use image::{ImageBuffer, Rgba, Rgb, Luma};
+        use image::{ImageBuffer, Luma, Rgb, Rgba};
 
         let base = base_name.as_ref();
         let base_str = base.to_string_lossy();
@@ -424,29 +424,23 @@ impl GeneratedAtlas {
             // Save based on channel count
             match page.channels() {
                 1 => {
-                    let img: ImageBuffer<Luma<u8>, _> = ImageBuffer::from_raw(
-                        page.width(),
-                        page.height(),
-                        page.data().to_vec(),
-                    ).ok_or_else(|| Error::image("Failed to create grayscale image"))?;
+                    let img: ImageBuffer<Luma<u8>, _> =
+                        ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                            .ok_or_else(|| Error::image("Failed to create grayscale image"))?;
                     img.save(&image_path)
                         .map_err(|e| Error::image(e.to_string()))?;
                 }
                 3 => {
-                    let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
-                        page.width(),
-                        page.height(),
-                        page.data().to_vec(),
-                    ).ok_or_else(|| Error::image("Failed to create RGB image"))?;
+                    let img: ImageBuffer<Rgb<u8>, _> =
+                        ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                            .ok_or_else(|| Error::image("Failed to create RGB image"))?;
                     img.save(&image_path)
                         .map_err(|e| Error::image(e.to_string()))?;
                 }
                 4 => {
-                    let img: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(
-                        page.width(),
-                        page.height(),
-                        page.data().to_vec(),
-                    ).ok_or_else(|| Error::image("Failed to create RGBA image"))?;
+                    let img: ImageBuffer<Rgba<u8>, _> =
+                        ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                            .ok_or_else(|| Error::image("Failed to create RGBA image"))?;
                     img.save(&image_path)
                         .map_err(|e| Error::image(e.to_string()))?;
                 }
@@ -462,46 +456,38 @@ impl GeneratedAtlas {
     #[cfg(feature = "serde")]
     pub fn save_metadata(&self, path: impl AsRef<Path>) -> Result<()> {
         let json = self.metadata.to_json_pretty()?;
-        std::fs::write(path, json)
-            .map_err(|e| Error::io(e.to_string()))?;
+        std::fs::write(path, json).map_err(|e| Error::io(e.to_string()))?;
         Ok(())
     }
 
     /// Save a specific page as PNG.
     #[cfg(feature = "image")]
     pub fn save_page(&self, index: usize, path: impl AsRef<Path>) -> Result<()> {
-        use image::{ImageBuffer, Rgba, Rgb, Luma};
+        use image::{ImageBuffer, Luma, Rgb, Rgba};
 
-        let page = self.pages.get(index)
+        let page = self
+            .pages
+            .get(index)
             .ok_or_else(|| Error::invalid_argument(format!("Page index {} out of range", index)))?;
 
         match page.channels() {
             1 => {
-                let img: ImageBuffer<Luma<u8>, _> = ImageBuffer::from_raw(
-                    page.width(),
-                    page.height(),
-                    page.data().to_vec(),
-                ).ok_or_else(|| Error::image("Failed to create grayscale image"))?;
-                img.save(path)
-                    .map_err(|e| Error::image(e.to_string()))?;
+                let img: ImageBuffer<Luma<u8>, _> =
+                    ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                        .ok_or_else(|| Error::image("Failed to create grayscale image"))?;
+                img.save(path).map_err(|e| Error::image(e.to_string()))?;
             }
             3 => {
-                let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
-                    page.width(),
-                    page.height(),
-                    page.data().to_vec(),
-                ).ok_or_else(|| Error::image("Failed to create RGB image"))?;
-                img.save(path)
-                    .map_err(|e| Error::image(e.to_string()))?;
+                let img: ImageBuffer<Rgb<u8>, _> =
+                    ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                        .ok_or_else(|| Error::image("Failed to create RGB image"))?;
+                img.save(path).map_err(|e| Error::image(e.to_string()))?;
             }
             4 => {
-                let img: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(
-                    page.width(),
-                    page.height(),
-                    page.data().to_vec(),
-                ).ok_or_else(|| Error::image("Failed to create RGBA image"))?;
-                img.save(path)
-                    .map_err(|e| Error::image(e.to_string()))?;
+                let img: ImageBuffer<Rgba<u8>, _> =
+                    ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                        .ok_or_else(|| Error::image("Failed to create RGBA image"))?;
+                img.save(path).map_err(|e| Error::image(e.to_string()))?;
             }
             _ => return Err(Error::image("Unsupported channel count")),
         }
@@ -526,7 +512,7 @@ fn copy_bitmap_to_atlas(atlas: &mut Bitmap, glyph: &Bitmap, x: u32, y: u32) {
 
 /// Scale an edge by a factor.
 fn scale_edge(edge: &crate::math::EdgeSegment, scale: f32) -> crate::math::EdgeSegment {
-    use crate::math::segment::{LineSegment, QuadraticSegment, CubicSegment};
+    use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
     use crate::math::EdgeSegment;
 
     match edge {

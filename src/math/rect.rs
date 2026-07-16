@@ -16,8 +16,14 @@ pub struct Rect {
 impl Rect {
     /// Empty rectangle (inverted bounds for union operations)
     pub const EMPTY: Self = Self {
-        min: Point2 { x: f32::INFINITY, y: f32::INFINITY },
-        max: Point2 { x: f32::NEG_INFINITY, y: f32::NEG_INFINITY },
+        min: Point2 {
+            x: f32::INFINITY,
+            y: f32::INFINITY,
+        },
+        max: Point2 {
+            x: f32::NEG_INFINITY,
+            y: f32::NEG_INFINITY,
+        },
     };
 
     /// Create a rectangle from min/max corners

@@ -30,13 +30,13 @@
 //! [`PlaneBounds`] which provide typographic positioning in em units for easy text
 //! rendering at any font size.
 
-use crate::error::Result;
-use crate::math::{Point2, Rect, Shape};
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::contour_flattening::coordinate_cross_contour_colors;
 use super::edge_coloring::{color_edges, color_edges_optimized};
 use super::planarizer;
+use crate::error::Result;
+use crate::math::{Point2, Rect, Shape};
 
 /// Result of MSDF/SDF generation, containing the bitmap and transform metadata.
 ///
@@ -122,7 +122,12 @@ impl PlaneBounds {
     /// Create new plane bounds.
     #[inline]
     pub const fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
-        Self { left, bottom, right, top }
+        Self {
+            left,
+            bottom,
+            right,
+            top,
+        }
     }
 
     /// Create plane bounds from a Rect (in em units).
@@ -365,18 +370,19 @@ impl MsdfGenerator {
         // Use a small epsilon to avoid floating-point errors causing spurious rounding up
         // (e.g., 32.0000001 becoming 33 instead of 32)
         const EPSILON: f32 = 1e-4;
-        let width_f = padded_bounds.width();
-        let height_f = padded_bounds.height();
-        let width = if (width_f - width_f.round()).abs() < EPSILON {
-            width_f.round() as u32
-        } else {
-            width_f.ceil() as u32
-        }.max(1);
-        let height = if (height_f - height_f.round()).abs() < EPSILON {
-            height_f.round() as u32
-        } else {
-            height_f.ceil() as u32
-        }.max(1);
+        // Glyph bitmap dimensions are small positive values; clamping before
+        // the cast makes it sound for degenerate bounds too.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        fn to_pixel_dim(value: f32) -> u32 {
+            let rounded = if (value - value.round()).abs() < EPSILON {
+                value.round()
+            } else {
+                value.ceil()
+            };
+            rounded.clamp(1.0, u32::MAX as f32) as u32
+        }
+        let width = to_pixel_dim(padded_bounds.width());
+        let height = to_pixel_dim(padded_bounds.height());
 
         // plane_bounds must match the ACTUAL bitmap dimensions exactly.
         // This ensures correct UV-to-screen mapping when rendering.
@@ -553,10 +559,14 @@ impl MsdfGenerator {
                 let (r_corrected, g_corrected, b_corrected) =
                     Self::apply_error_correction(r, g, b, true_sdf);
 
-                let r_encoded = Bitmap::encode_distance(r_corrected * transform.scale, transform.range);
-                let g_encoded = Bitmap::encode_distance(g_corrected * transform.scale, transform.range);
-                let b_encoded = Bitmap::encode_distance(b_corrected * transform.scale, transform.range);
-                let a_encoded = Bitmap::encode_distance(true_sdf * transform.scale, transform.range);
+                let r_encoded =
+                    Bitmap::encode_distance(r_corrected * transform.scale, transform.range);
+                let g_encoded =
+                    Bitmap::encode_distance(g_corrected * transform.scale, transform.range);
+                let b_encoded =
+                    Bitmap::encode_distance(b_corrected * transform.scale, transform.range);
+                let a_encoded =
+                    Bitmap::encode_distance(true_sdf * transform.scale, transform.range);
 
                 bitmap.set_channel(x, y, 0, r_encoded);
                 bitmap.set_channel(x, y, 1, g_encoded);
@@ -853,7 +863,11 @@ mod tests {
 
         // Center pixel should be inside (> 128 with standard MSDF convention)
         let center = result.bitmap.get_channel(16, 16, 0);
-        assert!(center > 128, "Center should be inside (>128), got {}", center);
+        assert!(
+            center > 128,
+            "Center should be inside (>128), got {}",
+            center
+        );
     }
 
     #[test]
@@ -875,7 +889,11 @@ mod tests {
 
         // Median should indicate "inside" (> 128 with standard MSDF convention)
         let m = median_u8(r, g, b);
-        assert!(m > 128, "Median at center should indicate inside (>128), got {}", m);
+        assert!(
+            m > 128,
+            "Median at center should indicate inside (>128), got {}",
+            m
+        );
     }
 
     #[test]
@@ -892,7 +910,11 @@ mod tests {
 
         // Alpha channel should be true SDF (> 128 inside with standard convention)
         let alpha = result.bitmap.get_channel(16, 16, 3);
-        assert!(alpha > 128, "True SDF at center should indicate inside (>128), got {}", alpha);
+        assert!(
+            alpha > 128,
+            "True SDF at center should indicate inside (>128), got {}",
+            alpha
+        );
     }
 
     #[test]
@@ -906,13 +928,23 @@ mod tests {
         // The shape is 10x10 starting at (0,0)
         // With range=4, available space is 64-8=56 pixels
         // Scale should be 56/10 = 5.6
-        assert!((result.scale - 5.6).abs() < 0.1, "Scale should be ~5.6, got {}", result.scale);
+        assert!(
+            (result.scale - 5.6).abs() < 0.1,
+            "Scale should be ~5.6, got {}",
+            result.scale
+        );
 
         // Translation should center the scaled shape
         // Scaled shape is 56x56, centered in 64x64 means 4px offset
         // Plus we need to account for shape starting at (0,0)
-        assert!(result.translate_x > 0.0, "translate_x should be positive for centering");
-        assert!(result.translate_y > 0.0, "translate_y should be positive for centering");
+        assert!(
+            result.translate_x > 0.0,
+            "translate_x should be positive for centering"
+        );
+        assert!(
+            result.translate_y > 0.0,
+            "translate_y should be positive for centering"
+        );
     }
 
     #[test]
@@ -984,18 +1016,24 @@ mod tests {
         let result = generator.generate_glyph(
             &mut shape,
             glyph_bounds,
-            48.0,  // em_size
-            4.0,   // range
+            48.0, // em_size
+            4.0,  // range
             DistanceFieldFormat::Sdf,
         );
 
         // Bitmap should be sized to content + padding
         // Glyph is 0.5em * 48 = 24px, plus 2 * 4px range = 32px
         // Allow +/- 1 pixel for floating point rounding
-        assert!(result.bitmap.width() >= 32 && result.bitmap.width() <= 33,
-            "width should be ~32, got {}", result.bitmap.width());
-        assert!(result.bitmap.height() >= 32 && result.bitmap.height() <= 33,
-            "height should be ~32, got {}", result.bitmap.height());
+        assert!(
+            result.bitmap.width() >= 32 && result.bitmap.width() <= 33,
+            "width should be ~32, got {}",
+            result.bitmap.width()
+        );
+        assert!(
+            result.bitmap.height() >= 32 && result.bitmap.height() <= 33,
+            "height should be ~32, got {}",
+            result.bitmap.height()
+        );
         assert_eq!(result.bitmap.channels(), 1);
 
         // plane_bounds should be glyph bounds + range in em units
@@ -1053,7 +1091,11 @@ mod tests {
         let cx = result.bitmap.width() / 2;
         let cy = result.bitmap.height() / 2;
         let alpha = result.bitmap.get_channel(cx, cy, 3);
-        assert!(alpha > 128, "True SDF at center should be inside, got {}", alpha);
+        assert!(
+            alpha > 128,
+            "True SDF at center should be inside, got {}",
+            alpha
+        );
     }
 
     #[test]

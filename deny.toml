@@ -1,13 +1,20 @@
 [advisories]
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-vulnerability = "deny"
-unmaintained = "warn"
+# cargo-deny 0.15+ schema: vulnerable and unlicensed crates are errors by
+# default; `unmaintained` scopes which crates get the lint. Direct deps
+# only — transitive unmaintained crates aren't actionable here.
+unmaintained = "workspace"
 yanked = "warn"
-notice = "warn"
+ignore = [
+    # ttf-parser is unmaintained upstream (harfbuzz/ttf-parser#217) with no
+    # safe upgrade. It is this crate's core parser; moving off it (fully
+    # onto swash, or to a maintained fork) is real migration work, not a
+    # CI-time fix — tracked, not hidden: revisit when a successor exists.
+    "RUSTSEC-2026-0192",
+]
 
 [licenses]
-unlicensed = "deny"
 allow = [
     "MIT",
     "Apache-2.0",

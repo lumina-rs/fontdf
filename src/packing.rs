@@ -137,13 +137,13 @@ impl MultiPagePacker {
                     y,
                     width,
                     height,
-                    page: page_idx as u32,
+                    page: u32::try_from(page_idx).unwrap_or(u32::MAX),
                 });
             }
         }
 
         // Need a new page
-        let page_idx = self.pages.len() as u32;
+        let page_idx = u32::try_from(self.pages.len()).unwrap_or(u32::MAX);
         let mut new_page = self.create_page();
 
         if let Some((x, y)) = Self::try_pack_in_page(&mut new_page, padded_width, padded_height) {
@@ -163,14 +163,12 @@ impl MultiPagePacker {
 
     fn create_page(&self) -> PageState {
         match self.strategy {
-            Packing::Skyline => PageState::Skyline(SkylinePacker::new(
-                self.max_width,
-                self.max_height,
-            )),
-            Packing::MaxRects => PageState::MaxRects(MaxRectsPacker::new(
-                self.max_width,
-                self.max_height,
-            )),
+            Packing::Skyline => {
+                PageState::Skyline(SkylinePacker::new(self.max_width, self.max_height))
+            }
+            Packing::MaxRects => {
+                PageState::MaxRects(MaxRectsPacker::new(self.max_width, self.max_height))
+            }
         }
     }
 
@@ -240,11 +238,7 @@ impl SkylinePacker {
         Self {
             width,
             height,
-            skyline: vec![SkylineNode {
-                x: 0,
-                y: 0,
-                width,
-            }],
+            skyline: vec![SkylineNode { x: 0, y: 0, width }],
             max_used_height: 0,
             max_used_width: 0,
         }
@@ -387,7 +381,8 @@ impl SkylinePacker {
         }
 
         // Replace the covered nodes with new ones
-        self.skyline.splice(start_idx..start_idx + nodes_to_remove, new_nodes);
+        self.skyline
+            .splice(start_idx..start_idx + nodes_to_remove, new_nodes);
 
         // Merge adjacent nodes with the same height
         self.merge_nodes();

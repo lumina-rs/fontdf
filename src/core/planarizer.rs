@@ -54,7 +54,9 @@ pub struct ForcedCorners {
 impl ForcedCorners {
     /// Create an empty forced corners collection.
     pub fn new() -> Self {
-        Self { corners: Vec::new() }
+        Self {
+            corners: Vec::new(),
+        }
     }
 
     /// Check if a specific edge should be forced as a corner.
@@ -155,16 +157,14 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
 
                         // Line-Quadratic
                         (TypedSegment::Line(l), TypedSegment::Quadratic(q)) => {
-                            for (t_l, t_q) in
-                                intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
+                            for (t_l, t_q) in intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
                             {
                                 add_split_if_valid(&mut splits, c1_idx, e1_idx, t_l);
                                 add_split_if_valid(&mut splits, c2_idx, e2_idx, t_q);
                             }
                         }
                         (TypedSegment::Quadratic(q), TypedSegment::Line(l)) => {
-                            for (t_l, t_q) in
-                                intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
+                            for (t_l, t_q) in intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
                             {
                                 add_split_if_valid(&mut splits, c1_idx, e1_idx, t_q);
                                 add_split_if_valid(&mut splits, c2_idx, e2_idx, t_l);
@@ -200,8 +200,8 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                                 edge2.bounds(),
                                 (0.0, 1.0),
                                 (0.0, 1.0),
-                                0.001,  // tolerance
-                                8,      // max depth
+                                0.001, // tolerance
+                                8,     // max depth
                             );
                             for (t1, t2) in intersections {
                                 add_split_if_valid(&mut splits, c1_idx, e1_idx, t1);

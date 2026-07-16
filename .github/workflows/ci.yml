@@ -2,12 +2,16 @@ name: CI
 
 on: [push, pull_request]
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-features
       - run: cargo test --all-features
       - run: cargo clippy --all-features -- -D warnings
@@ -17,11 +21,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-deny
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-deny --locked
       - run: cargo deny check
-      - run: cargo install cargo-audit
-      - run: cargo audit
+      - run: cargo install cargo-audit --locked
+      # Separate --db: cargo-audit's git can't reuse the advisory-db clone
+      # cargo-deny (gix) just made at the shared default path.
+      - run: cargo audit --db "$RUNNER_TEMP/advisory-db"
 
+  # Miri interprets every instruction, so the proptest-heavy integration
+  # suite is intractable under it (30+ CPU-minutes without completing).
+  # The unit tests with a reduced proptest budget keep the UB-detection
+  # value at CI-viable cost (~3.5 minutes measured).
   miri:
     runs-on: ubuntu-latest
     steps:
@@ -29,4 +40,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
-      - run: cargo miri test --all-features
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo miri test --lib --all-features
+        env:
+          PROPTEST_CASES: "8"

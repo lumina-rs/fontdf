@@ -57,17 +57,13 @@ pub fn apply_error_correction(bitmap: &mut Bitmap, config: &ErrorCorrectionConfi
             let idx = (y * width + x) as usize;
 
             // Check right neighbor
-            if x + 1 < width {
-                if detect_clash(bitmap, x, y, x + 1, y, config) {
-                    stencil[idx] = true;
-                }
+            if x + 1 < width && detect_clash(bitmap, x, y, x + 1, y, config) {
+                stencil[idx] = true;
             }
 
             // Check bottom neighbor
-            if y + 1 < height {
-                if detect_clash(bitmap, x, y, x, y + 1, config) {
-                    stencil[idx] = true;
-                }
+            if y + 1 < height && detect_clash(bitmap, x, y, x, y + 1, config) {
+                stencil[idx] = true;
             }
         }
     }
@@ -79,17 +75,19 @@ pub fn apply_error_correction(bitmap: &mut Bitmap, config: &ErrorCorrectionConfi
                 let idx = (y * width + x) as usize;
 
                 // Check bottom-right diagonal
-                if x + 1 < width && y + 1 < height {
-                    if detect_clash(bitmap, x, y, x + 1, y + 1, config) {
-                        stencil[idx] = true;
-                    }
+                if x + 1 < width
+                    && y + 1 < height
+                    && detect_clash(bitmap, x, y, x + 1, y + 1, config)
+                {
+                    stencil[idx] = true;
                 }
 
                 // Check bottom-left diagonal
-                if x > 0 && y + 1 < height {
-                    if detect_clash(bitmap, x, y, x - 1, y + 1, config) {
-                        stencil[idx] = true;
-                    }
+                if x > 0
+                    && y + 1 < height
+                    && detect_clash(bitmap, x, y, x - 1, y + 1, config)
+                {
+                    stencil[idx] = true;
                 }
             }
         }
@@ -170,10 +168,11 @@ fn apply_median_correction(bitmap: &mut Bitmap, x: u32, y: u32) {
 
     // Compute median
     let med = {
-        let rf = r as f32;
-        let gf = g as f32;
-        let bf = b as f32;
-        median(rf, gf, bf) as u8
+        let rf = f32::from(r);
+        let gf = f32::from(g);
+        let bf = f32::from(b);
+        // The median of three u8-derived values stays within u8 range.
+        crate::core::bitmap::to_u8_clamped(median(rf, gf, bf))
     };
 
     // Set all channels to median

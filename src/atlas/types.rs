@@ -25,7 +25,12 @@ impl AtlasBounds {
     /// Create new atlas bounds.
     #[inline]
     pub const fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
-        Self { left, bottom, right, top }
+        Self {
+            left,
+            bottom,
+            right,
+            top,
+        }
     }
 
     /// Create atlas bounds from position and size.
@@ -66,7 +71,12 @@ impl AtlasBounds {
 
 impl Default for AtlasBounds {
     fn default() -> Self {
-        Self { left: 0.0, bottom: 0.0, right: 0.0, top: 0.0 }
+        Self {
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+            top: 0.0,
+        }
     }
 }
 
@@ -124,7 +134,10 @@ pub struct AtlasMetadata {
     /// All packed glyphs
     pub glyphs: Vec<PackedGlyph>,
     /// Kerning pairs (empty if none)
-    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Vec::is_empty"))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub kerning: Vec<KerningPairEm>,
 }
 
@@ -132,8 +145,7 @@ pub struct AtlasMetadata {
 impl AtlasMetadata {
     /// Serialize to JSON string.
     pub fn to_json(&self) -> crate::error::Result<String> {
-        serde_json::to_string(self)
-            .map_err(|e| crate::error::Error::serialization(e.to_string()))
+        serde_json::to_string(self).map_err(|e| crate::error::Error::serialization(e.to_string()))
     }
 
     /// Serialize to pretty-printed JSON string.
@@ -200,8 +212,14 @@ impl FontMetricsEm {
             line_height: metrics.line_height() as f32 / units,
             ascender: metrics.ascender as f32 / units,
             descender: metrics.descender as f32 / units,
-            underline_y: metrics.underline.as_ref().map(|u| u.position as f32 / units),
-            underline_thickness: metrics.underline.as_ref().map(|u| u.thickness as f32 / units),
+            underline_y: metrics
+                .underline
+                .as_ref()
+                .map(|u| u.position as f32 / units),
+            underline_thickness: metrics
+                .underline
+                .as_ref()
+                .map(|u| u.thickness as f32 / units),
         }
     }
 }

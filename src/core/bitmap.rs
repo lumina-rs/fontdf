@@ -22,11 +22,21 @@ pub struct Bitmap {
     format: DistanceFieldFormat,
 }
 
+/// Rounds an f32 already scaled to the byte range into a `u8`, saturating
+/// at the bounds — the cast is sound because the clamp precedes it.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn to_u8_clamped(value: f32) -> u8 {
+    value.round().clamp(0.0, 255.0) as u8
+}
+
 impl Bitmap {
     /// Create a new bitmap filled with the "zero distance" value (128).
     ///
     /// # Panics
     /// Panics if `width * height * channels` overflows `usize`.
+    // expect_used: the overflow panic is this constructor's documented
+    // contract; dimensions that overflow usize are unrepresentable anyway.
+    #[allow(clippy::expect_used)]
     pub fn new(width: u32, height: u32, format: DistanceFieldFormat) -> Self {
         let channels = format.channels();
         let size = (width as usize)
@@ -163,7 +173,7 @@ impl Bitmap {
     /// indicate interior regions and negative distances indicate exterior.
     pub fn encode_distance(distance: f32, range: f32) -> u8 {
         let normalized = (distance / range + 1.0) * 0.5;
-        (normalized.clamp(0.0, 1.0) * 255.0).round() as u8
+        to_u8_clamped(normalized.clamp(0.0, 1.0) * 255.0)
     }
 
     /// Decode a byte value back to a signed distance.
@@ -212,7 +222,8 @@ impl Bitmap {
     #[cfg(feature = "image")]
     pub fn save_png(&self, path: &std::path::Path) -> crate::Result<()> {
         let img = self.to_image()?;
-        img.save(path).map_err(|e| Error::image_with_source("failed to save PNG", e))
+        img.save(path)
+            .map_err(|e| Error::image_with_source("failed to save PNG", e))
     }
 
     /// Convert to an image::RgbaImage (requires `image` feature).

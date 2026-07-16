@@ -25,4 +25,6 @@ pub use contour_flattening::{
 };
 pub use edge_coloring::{color_edges, DEFAULT_ANGLE_THRESHOLD};
 pub use error_correction::{apply_error_correction, ErrorCorrectionConfig};
-pub use generator::{median, median_u8, GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds};
+pub use generator::{
+    median, median_u8, GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds,
+};

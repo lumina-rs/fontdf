@@ -26,8 +26,8 @@
 //! let origin_x = result.translate_x;
 //! ```
 
-use crate::math::{Contour, Point2, Shape, EdgeSegment};
-use crate::math::segment::{LineSegment, QuadraticSegment, CubicSegment};
+use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
+use crate::math::{Contour, EdgeSegment, Point2, Shape};
 use crate::metrics::{FontMetrics, KerningPair, LineMetrics};
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
@@ -202,7 +202,8 @@ impl OutlineBuilder for ContourBuilder {
     fn move_to(&mut self, x: f32, y: f32) {
         // Start a new contour
         if !self.current_contour.is_empty() {
-            self.contours.push(std::mem::take(&mut self.current_contour));
+            self.contours
+                .push(std::mem::take(&mut self.current_contour));
         }
         self.current_point = Point2::new(x, y);
         self.contour_start = self.current_point;
@@ -211,9 +212,8 @@ impl OutlineBuilder for ContourBuilder {
     fn line_to(&mut self, x: f32, y: f32) {
         let end = Point2::new(x, y);
         if self.current_point.distance(end) > 1e-6 {
-            self.current_contour.add_edge(EdgeSegment::Line(
-                LineSegment::new(self.current_point, end)
-            ));
+            self.current_contour
+                .add_edge(EdgeSegment::Line(LineSegment::new(self.current_point, end)));
         }
         self.current_point = end;
     }
@@ -221,9 +221,12 @@ impl OutlineBuilder for ContourBuilder {
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
         let control = Point2::new(x1, y1);
         let end = Point2::new(x, y);
-        self.current_contour.add_edge(EdgeSegment::Quadratic(
-            QuadraticSegment::new(self.current_point, control, end)
-        ));
+        self.current_contour
+            .add_edge(EdgeSegment::Quadratic(QuadraticSegment::new(
+                self.current_point,
+                control,
+                end,
+            )));
         self.current_point = end;
     }
 
@@ -231,21 +234,28 @@ impl OutlineBuilder for ContourBuilder {
         let control1 = Point2::new(x1, y1);
         let control2 = Point2::new(x2, y2);
         let end = Point2::new(x, y);
-        self.current_contour.add_edge(EdgeSegment::Cubic(
-            CubicSegment::new(self.current_point, control1, control2, end)
-        ));
+        self.current_contour
+            .add_edge(EdgeSegment::Cubic(CubicSegment::new(
+                self.current_point,
+                control1,
+                control2,
+                end,
+            )));
         self.current_point = end;
     }
 
     fn close(&mut self) {
         // Close the contour by adding a line back to start if needed
         if self.current_point.distance(self.contour_start) > 1e-6 {
-            self.current_contour.add_edge(EdgeSegment::Line(
-                LineSegment::new(self.current_point, self.contour_start)
-            ));
+            self.current_contour
+                .add_edge(EdgeSegment::Line(LineSegment::new(
+                    self.current_point,
+                    self.contour_start,
+                )));
         }
         if !self.current_contour.is_empty() {
-            self.contours.push(std::mem::take(&mut self.current_contour));
+            self.contours
+                .push(std::mem::take(&mut self.current_contour));
         }
         self.current_point = self.contour_start;
     }
@@ -415,7 +425,8 @@ impl<'a> FontFace<'a> {
             for subtable in lookup.subtables.into_iter() {
                 match subtable {
                     PositioningSubtable::Pair(pair_adj) => {
-                        if let Some(value) = self.extract_gpos_pair_kerning(&pair_adj, left, right) {
+                        if let Some(value) = self.extract_gpos_pair_kerning(&pair_adj, left, right)
+                        {
                             return Some(value);
                         }
                     }
@@ -445,7 +456,11 @@ impl<'a> FontFace<'a> {
                 // x_advance is the kerning adjustment
                 Some(record1.x_advance)
             }
-            PairAdjustment::Format2 { coverage, classes, matrix } => {
+            PairAdjustment::Format2 {
+                coverage,
+                classes,
+                matrix,
+            } => {
                 // Format 2: Class-based pairs
                 coverage.get(left)?; // Check left glyph is covered
                 let (class1_def, class2_def) = classes;
@@ -500,8 +515,7 @@ impl<'a> FontFace<'a> {
             }
         } else {
             // For larger sets, extract all pairs and filter
-            let glyph_set: std::collections::HashSet<u16> =
-                glyph_ids.iter().map(|g| g.0).collect();
+            let glyph_set: std::collections::HashSet<u16> = glyph_ids.iter().map(|g| g.0).collect();
             let all_pairs = self.kerning_pairs();
             pairs = all_pairs
                 .into_iter()

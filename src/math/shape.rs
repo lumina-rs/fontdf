@@ -165,7 +165,11 @@ impl Shape {
         }
 
         let inside = winding_number != 0;
-        if self.inverse_fill { !inside } else { inside }
+        if self.inverse_fill {
+            !inside
+        } else {
+            inside
+        }
     }
 
     /// Validate that the shape is well-formed.
@@ -186,10 +190,7 @@ impl Shape {
             if let (Some(start), Some(end)) = (first_start, last_end) {
                 let gap = start.distance(end);
                 if gap > 1e-4 {
-                    return Err(ShapeError::UnclosedContour {
-                        index: i,
-                        gap,
-                    });
+                    return Err(ShapeError::UnclosedContour { index: i, gap });
                 }
             }
 
@@ -201,9 +202,7 @@ impl Shape {
                     // For curves, also check control points
                     let is_degenerate = match edge {
                         super::contour::EdgeSegment::Line(_) => true,
-                        super::contour::EdgeSegment::Quadratic(q) => {
-                            start.distance(q.p1) < 1e-6
-                        }
+                        super::contour::EdgeSegment::Quadratic(q) => start.distance(q.p1) < 1e-6,
                         super::contour::EdgeSegment::Cubic(c) => {
                             start.distance(c.p1) < 1e-6 && start.distance(c.p2) < 1e-6
                         }
@@ -307,8 +306,15 @@ impl std::fmt::Display for ShapeError {
             ShapeError::UnclosedContour { index, gap } => {
                 write!(f, "Contour {} is not closed (gap: {:.4})", index, gap)
             }
-            ShapeError::DegenerateEdge { contour_index, edge_index } => {
-                write!(f, "Edge {} in contour {} is degenerate", edge_index, contour_index)
+            ShapeError::DegenerateEdge {
+                contour_index,
+                edge_index,
+            } => {
+                write!(
+                    f,
+                    "Edge {} in contour {} is degenerate",
+                    edge_index, contour_index
+                )
             }
         }
     }
@@ -429,21 +435,29 @@ mod tests {
         let shape = make_overlapping_cw_shape();
 
         // Point in first square only (x=2) - should be inside
-        assert!(shape.contains_point(Point2::new(2.0, 5.0)),
-            "Point in first square only should be inside");
+        assert!(
+            shape.contains_point(Point2::new(2.0, 5.0)),
+            "Point in first square only should be inside"
+        );
 
         // Point in overlap region (x=7) - should be inside (winding = 2)
         // With even-odd rule, this would incorrectly return false!
-        assert!(shape.contains_point(Point2::new(7.0, 5.0)),
-            "Point in overlap region should be inside with non-zero winding rule");
+        assert!(
+            shape.contains_point(Point2::new(7.0, 5.0)),
+            "Point in overlap region should be inside with non-zero winding rule"
+        );
 
         // Point in second square only (x=12) - should be inside
-        assert!(shape.contains_point(Point2::new(12.0, 5.0)),
-            "Point in second square only should be inside");
+        assert!(
+            shape.contains_point(Point2::new(12.0, 5.0)),
+            "Point in second square only should be inside"
+        );
 
         // Point outside both (x=20) - should be outside
-        assert!(!shape.contains_point(Point2::new(20.0, 5.0)),
-            "Point outside both squares should be outside");
+        assert!(
+            !shape.contains_point(Point2::new(20.0, 5.0)),
+            "Point outside both squares should be outside"
+        );
     }
 
     #[test]
@@ -477,8 +491,10 @@ mod tests {
         shape.add_contour(hole);
 
         // Point in overlap region but outside hole - should be inside
-        assert!(shape.contains_point(Point2::new(7.5, 5.0)),
-            "Point in overlap region outside hole should be inside");
+        assert!(
+            shape.contains_point(Point2::new(7.5, 5.0)),
+            "Point in overlap region outside hole should be inside"
+        );
 
         // Point in hole - winding should be 0 (CW+CW-CCW = 2-1 = 1... wait)
         // Actually: the hole is CCW, so it subtracts from the winding number.

@@ -80,9 +80,13 @@ impl Args {
 
         // File reference: file:path/to/chars.txt
         if let Some(path) = s.strip_prefix("file:") {
-            let contents = std::fs::read_to_string(path)
-                .map_err(|e| Error::invalid_argument(format!("Failed to read charset file '{}': {}", path, e)))?;
-            let chars: Vec<char> = contents.chars().filter(|c| !c.is_whitespace() || *c == ' ').collect();
+            let contents = std::fs::read_to_string(path).map_err(|e| {
+                Error::invalid_argument(format!("Failed to read charset file '{}': {}", path, e))
+            })?;
+            let chars: Vec<char> = contents
+                .chars()
+                .filter(|c| !c.is_whitespace() || *c == ' ')
+                .collect();
             return Ok(Charset::Custom(chars));
         }
 
@@ -98,14 +102,18 @@ impl Args {
                         range_str
                     )));
                 }
-                let start = u32::from_str_radix(parts[0], 16)
-                    .map_err(|_| Error::invalid_argument(format!("Invalid hex value '{}'", parts[0])))?;
-                let end = u32::from_str_radix(parts[1], 16)
-                    .map_err(|_| Error::invalid_argument(format!("Invalid hex value '{}'", parts[1])))?;
-                let start_char = char::from_u32(start)
-                    .ok_or_else(|| Error::invalid_argument(format!("Invalid codepoint {:X}", start)))?;
-                let end_char = char::from_u32(end)
-                    .ok_or_else(|| Error::invalid_argument(format!("Invalid codepoint {:X}", end)))?;
+                let start = u32::from_str_radix(parts[0], 16).map_err(|_| {
+                    Error::invalid_argument(format!("Invalid hex value '{}'", parts[0]))
+                })?;
+                let end = u32::from_str_radix(parts[1], 16).map_err(|_| {
+                    Error::invalid_argument(format!("Invalid hex value '{}'", parts[1]))
+                })?;
+                let start_char = char::from_u32(start).ok_or_else(|| {
+                    Error::invalid_argument(format!("Invalid codepoint {:X}", start))
+                })?;
+                let end_char = char::from_u32(end).ok_or_else(|| {
+                    Error::invalid_argument(format!("Invalid codepoint {:X}", end))
+                })?;
                 ranges.push(start_char..=end_char);
             }
             return Ok(Charset::Ranges(ranges));

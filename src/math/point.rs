@@ -4,7 +4,7 @@
 //! Points represent positions, while Vec2 represents directions/offsets.
 
 use glam::Vec2;
-use std::ops::{Add, Sub, Mul, Neg};
+use std::ops::{Add, Mul, Neg, Sub};
 
 /// A 2D point in the coordinate space.
 ///

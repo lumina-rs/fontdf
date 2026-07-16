@@ -52,7 +52,9 @@ impl FontMetrics {
     #[inline]
     pub fn line_height(&self) -> i16 {
         // descender is typically negative, so we subtract it (adding its absolute value)
-        self.ascender.saturating_sub(self.descender).saturating_add(self.line_gap)
+        self.ascender
+            .saturating_sub(self.descender)
+            .saturating_add(self.line_gap)
     }
 
     /// Scale these metrics to a specific pixel size.
