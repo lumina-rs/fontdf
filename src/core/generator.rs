@@ -921,6 +921,99 @@ mod tests {
     use super::*;
     use crate::math::Contour;
 
+    /// A multi-channel field reconstructs a sharp corner; a single-channel one
+    /// rounds it off. That difference is the entire reason MSDF exists, it is
+    /// worth exactly one analytic test, and it has no other guard: every
+    /// property the suite checks about a bitmap held just as well while the
+    /// three channels were quietly collapsing to the single-channel answer.
+    ///
+    /// A square gives the answer in closed form. For a point outside one corner
+    /// by `(dx, dy)`, a true distance field measures to the vertex --
+    /// `-hypot(dx, dy)` -- because that is the nearest point of the outline. The
+    /// median of a correct multi-channel field measures to the nearer of the two
+    /// edges' infinite extensions instead, `-max(dx, dy)`, which is what keeps
+    /// the corner square. The two disagree by more than a quantisation step
+    /// wherever `dx` and `dy` differ, so asking which model the field follows is
+    /// a decisive question rather than a tolerance.
+    #[test]
+    fn msdf_reconstructs_a_corner_that_sdf_rounds() {
+        const LOW: f32 = 16.0;
+        const HIGH: f32 = 48.0;
+        const RANGE: f32 = 4.0;
+
+        let mut contour = Contour::new();
+        contour.add_line(Point2::new(LOW, LOW), Point2::new(HIGH, LOW));
+        contour.add_line(Point2::new(HIGH, LOW), Point2::new(HIGH, HIGH));
+        contour.add_line(Point2::new(HIGH, HIGH), Point2::new(LOW, HIGH));
+        contour.add_line(Point2::new(LOW, HIGH), Point2::new(LOW, LOW));
+        let mut square = Shape::new();
+        square.add_contour(contour);
+
+        let config = MsdfConfig {
+            width: 32,
+            height: 32,
+            range: RANGE,
+            format: DistanceFieldFormat::Msdf,
+            ..Default::default()
+        };
+        let generated = MsdfGenerator::new().generate(&mut square.clone(), &config);
+        let bitmap = &generated.bitmap;
+
+        let mut checked = 0;
+        for y in 0..bitmap.height() {
+            for x in 0..bitmap.width() {
+                // Undo the generator's mapping to find where this texel sampled.
+                let px = (x as f32 + 0.5 - generated.translate_x) / generated.scale;
+                let flipped = config.height - 1 - y;
+                let py = (flipped as f32 + 0.5 - generated.translate_y) / generated.scale;
+
+                // Only the quadrant beyond the top-right corner, and only far
+                // enough out that the two models are distinguishable once the
+                // field has been quantised to a byte.
+                let (dx, dy) = (px - HIGH, py - HIGH);
+                if dx <= 0.5 || dy <= 0.5 || (dx - dy).abs() < 1.0 {
+                    continue;
+                }
+                let to_vertex = -dx.hypot(dy) * generated.scale;
+                let to_nearer_edge = -dx.max(dy) * generated.scale;
+                if to_vertex < -RANGE {
+                    continue;
+                }
+
+                let median = Bitmap::decode_distance(
+                    median_u8(
+                        bitmap.get_channel(x, y, 0),
+                        bitmap.get_channel(x, y, 1),
+                        bitmap.get_channel(x, y, 2),
+                    ),
+                    RANGE,
+                );
+
+                // One quantisation step of an 8-bit field over this range.
+                // The measured deviation is a third of that; the wrong answers
+                // are whole pixels away, so the bound does not need slack.
+                let tolerance = 2.0 * RANGE / 255.0;
+                let deviation = (median - to_nearer_edge).abs();
+                assert!(
+                    deviation <= tolerance,
+                    "texel ({x}, {y}), {dx:.2} by {dy:.2} past the corner, reads \
+                     {median:.4}px. A square corner is {to_nearer_edge:.4}px \
+                     (the nearer edge's extension); rounding it off like a \
+                     single-channel field would give {to_vertex:.4}px, and \
+                     following the wrong edge of the two meeting at the corner \
+                     would give {:.4}px.",
+                    -dx.min(dy) * generated.scale
+                );
+                checked += 1;
+            }
+        }
+
+        assert!(
+            checked >= 8,
+            "only {checked} texels fell in the test region"
+        );
+    }
+
     /// The unpruned loop `min_abs_distance` replaced, kept as the reference to
     /// compare against: the bounding box index is only worth having if it cannot
     /// change an answer.
