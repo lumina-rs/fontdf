@@ -32,6 +32,79 @@ const JETBRAINS_MONO: &[u8] = include_bytes!("fonts/JetBrainsMono-Regular.ttf");
 const SOURCE_SANS: &[u8] = include_bytes!("fonts/SourceSans3-Regular.otf");
 const SOURCE_CODE_PRO: &[u8] = include_bytes!("fonts/SourceCodePro-Regular.otf");
 
+/// Bulk kerning extraction has to agree with asking about every pair, because
+/// agreeing is the whole justification for skipping combinations: the pairs that
+/// can reach the output are exactly those some subtable gives a non-zero value,
+/// and each one is still decided by the same per-pair lookup.
+///
+/// Runs over every font in `tests/fonts`, so a font dropped in there is covered
+/// without touching this test — worth doing for a font with a `kern` table, which
+/// none of the fetched ones have (see tests/fonts/README.md).
+#[test]
+fn test_bulk_kerning_matches_pairwise() {
+    let mut fonts_checked = 0;
+    let mut pairs_seen = 0;
+
+    for entry in std::fs::read_dir("tests/fonts").expect("tests/fonts should be readable") {
+        let path = entry.expect("readable directory entry").path();
+        if !matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("ttf") | Some("otf")
+        ) {
+            continue;
+        }
+
+        let data = std::fs::read(&path).expect("font should be readable");
+        let Ok(face) = Face::parse(&data, 0) else {
+            continue;
+        };
+        let font = FontFace::new(&face);
+
+        // The printable ASCII glyphs, where kerning actually lives, plus a stride
+        // through the rest of the font so other coverage tables get a look in.
+        // Kept small deliberately: the pairwise reference below is quadratic.
+        let mut ids: Vec<GlyphId> = (' '..='~').filter_map(|c| face.glyph_index(c)).collect();
+        ids.extend(
+            (0..face.number_of_glyphs())
+                .step_by(7)
+                .take(40)
+                .map(GlyphId),
+        );
+        ids.sort_unstable();
+        ids.dedup();
+
+        let bulk = font.kerning_pairs_for(&ids);
+
+        let mut pairwise = Vec::new();
+        for &left in &ids {
+            for &right in &ids {
+                if let Some(value) = font.kerning(left, right) {
+                    if value != 0 {
+                        pairwise.push(fontdf::metrics::KerningPair::new(left.0, right.0, value));
+                    }
+                }
+            }
+        }
+        pairwise.sort_unstable_by_key(|p| (p.left, p.right));
+
+        assert_eq!(
+            bulk,
+            pairwise,
+            "bulk extraction disagreed with pairwise queries for {}",
+            path.display()
+        );
+
+        fonts_checked += 1;
+        pairs_seen += bulk.len();
+    }
+
+    assert!(fonts_checked > 0, "no fonts found in tests/fonts");
+    assert!(
+        pairs_seen > 0,
+        "no font produced any kerning pair, so the comparison proved nothing"
+    );
+}
+
 #[test]
 fn test_font_metrics_from_ttf_parser() {
     let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");

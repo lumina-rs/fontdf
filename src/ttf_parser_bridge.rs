@@ -28,6 +28,8 @@
 
 use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
 use crate::math::{Contour, EdgeSegment, Point2, Shape};
+use std::collections::BTreeMap;
+
 use crate::metrics::{FontMetrics, KerningPair, LineMetrics};
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
@@ -472,14 +474,18 @@ impl<'a> FontFace<'a> {
         }
     }
 
-    /// Extract all kerning pairs from the font.
+    /// Extract every pair in the font's `kern` table.
     ///
-    /// This can return a large number of pairs for some fonts.
-    /// Consider using `kerning_pairs_for` to filter to specific glyphs.
+    /// **This is not all of the font's kerning.** It reads the `kern` table only,
+    /// and a font can put all of its kerning in GPOS instead — most modern ones do,
+    /// and for those this returns nothing at all. It also ignores the `kern`
+    /// state-machine formats, which ttf-parser does not enumerate.
+    ///
+    /// Use [`kerning_pairs_for`](Self::kerning_pairs_for) for a complete answer over
+    /// a set of glyphs, or [`kerning`](Self::kerning) for one pair.
     pub fn kerning_pairs(&self) -> Vec<KerningPair> {
         let mut pairs = Vec::new();
 
-        // Extract from kern table
         if let Some(kern_table) = self.face.tables().kern {
             for subtable in kern_table.subtables {
                 if !subtable.horizontal {
@@ -489,41 +495,196 @@ impl<'a> FontFace<'a> {
             }
         }
 
-        // Extract from GPOS (this is more complex and may have duplicates)
-        // For now we skip GPOS bulk extraction as it's much more complex
-        // and kern table + direct queries cover most use cases
-
         pairs
     }
 
     /// Extract kerning pairs for a specific set of glyphs.
     ///
-    /// Only returns pairs where both glyphs are in the provided set.
+    /// Only returns pairs where both glyphs are in the provided set, sorted by
+    /// glyph id. Equivalent to calling [`kerning`](Self::kerning) for every
+    /// combination and keeping the non-zero answers, but without asking about
+    /// combinations no table mentions.
+    ///
+    /// The two glyphs of a pair are looked up together, so a pair is returned
+    /// once even if `glyph_ids` repeats a glyph.
     pub fn kerning_pairs_for(&self, glyph_ids: &[GlyphId]) -> Vec<KerningPair> {
-        let mut pairs = Vec::new();
+        // Which pairs could carry a non-zero adjustment? A pair only reaches the
+        // output if some subtable gives it a non-zero value, so enumerating those
+        // is enough -- and then `kerning` decides each one, which keeps the
+        // precedence between `kern` and GPOS, and between one subtable and the
+        // next, in exactly one place.
+        let Some(candidates) = self.kerning_candidates(glyph_ids) else {
+            // A table shape we cannot enumerate. Fall back to asking about every
+            // combination, which is what this did for every font before.
+            return self.kerning_pairs_by_query(glyph_ids);
+        };
 
-        // For smaller glyph sets, just query all combinations
-        if glyph_ids.len() <= 200 {
-            for &left in glyph_ids {
-                for &right in glyph_ids {
-                    if let Some(value) = self.kerning(left, right) {
-                        if value != 0 {
-                            pairs.push(KerningPair::new(left.0, right.0, value));
+        let candidates: Vec<(GlyphId, GlyphId)> = candidates.into_iter().collect();
+        let resolve = |&(left, right): &(GlyphId, GlyphId)| -> Option<KerningPair> {
+            let value = self.kerning(left, right)?;
+            (value != 0).then(|| KerningPair::new(left.0, right.0, value))
+        };
+
+        // Deciding a candidate means walking the lookups again, so for a font with
+        // many pairs this is the expensive half; the candidates are independent.
+        #[cfg(feature = "rayon")]
+        let mut pairs: Vec<KerningPair> = {
+            use rayon::prelude::*;
+            candidates.par_iter().filter_map(resolve).collect()
+        };
+        #[cfg(not(feature = "rayon"))]
+        let mut pairs: Vec<KerningPair> = candidates.iter().filter_map(resolve).collect();
+
+        // Candidates come out of a hash set, so sort for a stable result.
+        pairs.sort_unstable_by_key(|p| (p.left, p.right));
+        pairs
+    }
+
+    /// The unconditional O(n²) scan, kept for fonts whose tables cannot be walked.
+    fn kerning_pairs_by_query(&self, glyph_ids: &[GlyphId]) -> Vec<KerningPair> {
+        let mut unique: Vec<GlyphId> = glyph_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+
+        let mut pairs = Vec::new();
+        for &left in &unique {
+            for &right in &unique {
+                if let Some(value) = self.kerning(left, right) {
+                    if value != 0 {
+                        pairs.push(KerningPair::new(left.0, right.0, value));
+                    }
+                }
+            }
+        }
+        pairs
+    }
+
+    /// Collect every pair among `glyph_ids` that some subtable gives a non-zero
+    /// adjustment, without deciding which subtable wins.
+    ///
+    /// Returns `None` if any table cannot be enumerated, in which case the caller
+    /// has to fall back to querying pairs one at a time.
+    fn kerning_candidates(
+        &self,
+        glyph_ids: &[GlyphId],
+    ) -> Option<std::collections::HashSet<(GlyphId, GlyphId)>> {
+        use ttf_parser::gpos::PositioningSubtable;
+        use ttf_parser::kern::Format;
+
+        let mut unique: Vec<GlyphId> = glyph_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let wanted: std::collections::HashSet<GlyphId> = unique.iter().copied().collect();
+
+        let mut candidates = std::collections::HashSet::new();
+
+        if let Some(kern_table) = self.face.tables().kern {
+            for subtable in kern_table.subtables {
+                if !subtable.horizontal {
+                    continue;
+                }
+                // Format 0 is a flat list of pairs. The state-machine formats are
+                // not enumerable through ttf-parser, so give up on the fast path
+                // rather than quietly returning fewer pairs than a query would.
+                let Format::Format0(format0) = subtable.format else {
+                    return None;
+                };
+                for pair in format0.pairs {
+                    if pair.value != 0
+                        && wanted.contains(&pair.left())
+                        && wanted.contains(&pair.right())
+                    {
+                        candidates.insert((pair.left(), pair.right()));
+                    }
+                }
+            }
+        }
+
+        if let Some(gpos) = self.face.tables().gpos.as_ref() {
+            for lookup in gpos.lookups {
+                for subtable in lookup.subtables.into_iter() {
+                    if let PositioningSubtable::Pair(pair_adj) = subtable {
+                        Self::collect_pair_candidates(&pair_adj, &unique, &mut candidates);
+                    }
+                }
+            }
+        }
+
+        Some(candidates)
+    }
+
+    /// Add every non-zero pair one GPOS pair adjustment subtable defines over
+    /// `glyphs` to `candidates`.
+    fn collect_pair_candidates(
+        pair_adj: &ttf_parser::gpos::PairAdjustment,
+        glyphs: &[GlyphId],
+        candidates: &mut std::collections::HashSet<(GlyphId, GlyphId)>,
+    ) {
+        use ttf_parser::gpos::PairAdjustment;
+
+        match pair_adj {
+            PairAdjustment::Format1 { coverage, sets } => {
+                // Specific pairs, held in a per-left-glyph set that ttf-parser only
+                // exposes by lookup. Probing is still far cheaper than a query per
+                // pair: it skips uncovered left glyphs, and searches one small set
+                // rather than every lookup in the font.
+                for &left in glyphs {
+                    let Some(index) = coverage.get(left) else {
+                        continue;
+                    };
+                    let Some(set) = sets.get(index) else {
+                        continue;
+                    };
+                    for &right in glyphs {
+                        if let Some((record, _)) = set.get(right) {
+                            if record.x_advance != 0 {
+                                candidates.insert((left, right));
+                            }
                         }
                     }
                 }
             }
-        } else {
-            // For larger sets, extract all pairs and filter
-            let glyph_set: std::collections::HashSet<u16> = glyph_ids.iter().map(|g| g.0).collect();
-            let all_pairs = self.kerning_pairs();
-            pairs = all_pairs
-                .into_iter()
-                .filter(|p| glyph_set.contains(&p.left) && glyph_set.contains(&p.right))
-                .collect();
-        }
+            PairAdjustment::Format2 {
+                coverage,
+                classes,
+                matrix,
+            } => {
+                // Class-based pairs: the value depends only on the two glyphs'
+                // classes, so grouping the glyphs by class turns a query per pair
+                // into one per matrix cell. This is the case that makes a large
+                // charset tractable -- classes number in the hundreds where glyphs
+                // number in the thousands.
+                let (class1_def, class2_def) = classes;
 
-        pairs
+                let mut lefts: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
+                for &glyph in glyphs {
+                    if coverage.get(glyph).is_some() {
+                        lefts.entry(class1_def.get(glyph)).or_default().push(glyph);
+                    }
+                }
+
+                let mut rights: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
+                for &glyph in glyphs {
+                    rights.entry(class2_def.get(glyph)).or_default().push(glyph);
+                }
+
+                for (&class1, left_glyphs) in &lefts {
+                    for (&class2, right_glyphs) in &rights {
+                        let Some((record, _)) = matrix.get((class1, class2)) else {
+                            continue;
+                        };
+                        if record.x_advance == 0 {
+                            continue;
+                        }
+                        for &left in left_glyphs {
+                            for &right in right_glyphs {
+                                candidates.insert((left, right));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Extract pairs from a kern subtable.
@@ -618,6 +779,13 @@ impl<'a> FontSource for TtfFontSource<'a> {
 
     fn kerning(&self, left: u16, right: u16) -> Option<i16> {
         FontFace::new(self.face).kerning(GlyphId(left), GlyphId(right))
+    }
+
+    /// Walks the `kern` and GPOS pair tables instead of asking about every
+    /// combination, which is what makes kerning tractable for a large charset.
+    fn kerning_pairs(&self, glyphs: &[u16]) -> Vec<KerningPair> {
+        let ids: Vec<GlyphId> = glyphs.iter().copied().map(GlyphId).collect();
+        FontFace::new(self.face).kerning_pairs_for(&ids)
     }
 }
 

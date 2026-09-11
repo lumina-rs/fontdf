@@ -36,3 +36,10 @@ OTF/CFF fonts:
 ## Bring your own fonts
 
 You can also copy any TTF or OTF font to this directory for testing.
+`test_bulk_kerning_matches_pairwise` reads this directory at runtime, so an extra
+font is checked without touching the test.
+
+That is worth doing for a font with a **`kern` table**: every font fetched above
+keeps its kerning in GPOS instead, so the `kern` path of the bulk extraction has
+no coverage here. DejaVu Sans is the usual example (it ships with most Linux
+distributions, at `/usr/share/fonts/TTF/DejaVuSans.ttf`).

@@ -23,6 +23,7 @@
 //! atlas.save("my-font")?;
 //! ```
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::core::{Bitmap, DistanceFieldFormat, MsdfGenerator, PlaneBounds};
@@ -368,40 +369,55 @@ impl FontAtlasGenerator {
         glyphs: &[(GlyphGenData, Option<PackedRect>)],
         units_per_em: f32,
     ) -> Vec<KerningPairEm> {
-        // Build glyph ID to codepoint map
-        let glyph_ids: Vec<(u16, u32)> = glyphs
-            .iter()
-            .map(|(data, _)| (data.glyph_id, data.codepoint))
-            .collect();
+        // Where each glyph sits in the atlas, by glyph id. Two codepoints can map
+        // to the same glyph (a no-break space and a space, say), so this is a list
+        // per glyph rather than a single position.
+        let mut positions: HashMap<u16, Vec<usize>> = HashMap::new();
+        for (index, (data, _)) in glyphs.iter().enumerate() {
+            positions.entry(data.glyph_id).or_default().push(index);
+        }
 
-        // Query all pairs. This is O(n^2) in the glyph count -- for a full CJK
-        // charset that is hundreds of millions of lookups -- so under the
-        // `rayon` feature the outer (left-glyph) loop is split across the pool.
-        // Rows are collected in order and flattened, so the pair order matches
-        // the sequential path exactly.
-        let row = |&(left_id, left_cp): &(u16, u32)| -> Vec<KerningPairEm> {
-            glyph_ids
+        // Ask for the pairs among these glyphs in one go. The font source decides
+        // how: the ttf-parser backend walks its kerning tables, and the default
+        // falls back to a query per combination.
+        let mut unique_ids: Vec<u16> = positions.keys().copied().collect();
+        unique_ids.sort_unstable();
+        let pairs = font.kerning_pairs(&unique_ids);
+
+        // Expand back to codepoints and put the pairs in charset order, which is
+        // the order a pair-per-combination scan would have produced.
+        let mut ordered: Vec<(usize, usize, KerningPairEm)> = Vec::with_capacity(pairs.len());
+        for pair in pairs {
+            let (Some(lefts), Some(rights)) =
+                (positions.get(&pair.left), positions.get(&pair.right))
+            else {
+                continue;
+            };
+
+            for (left_index, right_index) in lefts
                 .iter()
-                .filter_map(|&(right_id, right_cp)| {
-                    let kern = font.kerning(left_id, right_id)?;
-                    (kern != 0).then(|| KerningPairEm {
-                        first: left_cp,
-                        second: right_cp,
-                        advance: kern as f32 / units_per_em,
-                    })
-                })
-                .collect()
-        };
+                .flat_map(|&l| rights.iter().map(move |&r| (l, r)))
+            {
+                let (Some((left, _)), Some((right, _))) =
+                    (glyphs.get(left_index), glyphs.get(right_index))
+                else {
+                    continue;
+                };
 
-        #[cfg(feature = "rayon")]
-        {
-            use rayon::prelude::*;
-            glyph_ids.par_iter().flat_map_iter(row).collect()
+                ordered.push((
+                    left_index,
+                    right_index,
+                    KerningPairEm {
+                        first: left.codepoint,
+                        second: right.codepoint,
+                        advance: pair.value as f32 / units_per_em,
+                    },
+                ));
+            }
         }
-        #[cfg(not(feature = "rayon"))]
-        {
-            glyph_ids.iter().flat_map(row).collect()
-        }
+
+        ordered.sort_unstable_by_key(|&(left, right, _)| (left, right));
+        ordered.into_iter().map(|(_, _, pair)| pair).collect()
     }
 }
 

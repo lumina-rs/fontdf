@@ -21,7 +21,7 @@
 //! ```
 
 use crate::math::{Rect, Shape};
-use crate::metrics::FontMetrics;
+use crate::metrics::{FontMetrics, KerningPair};
 
 /// Trait for font data sources.
 ///
@@ -75,6 +75,40 @@ pub trait FontSource: Sync {
     /// Returns the horizontal kerning adjustment in font units (typically negative
     /// for tightening), or `None` if no kerning exists for this pair.
     fn kerning(&self, left: u16, right: u16) -> Option<i16>;
+
+    /// Every kerning pair among `glyphs` that has a non-zero adjustment.
+    ///
+    /// The default implementation asks [`kerning`](Self::kerning) about every
+    /// combination, which is O(n²) in the glyph count: fine for a Latin charset,
+    /// but a full CJK one is hundreds of millions of queries. A backend that can
+    /// enumerate its kerning tables should override this — see
+    /// [`TtfFontSource`](crate::ttf_parser_bridge::TtfFontSource), which walks the
+    /// `kern` and GPOS pair tables instead.
+    ///
+    /// Duplicate glyph ids in `glyphs` yield a pair once, not once per occurrence.
+    /// The order of the returned pairs is unspecified; sort them if it matters.
+    fn kerning_pairs(&self, glyphs: &[u16]) -> Vec<KerningPair> {
+        let row = |&left: &u16| -> Vec<KerningPair> {
+            glyphs
+                .iter()
+                .filter_map(|&right| {
+                    let value = self.kerning(left, right)?;
+                    (value != 0).then(|| KerningPair::new(left, right, value))
+                })
+                .collect()
+        };
+
+        // Glyphs are independent, so the outer loop splits across the pool.
+        #[cfg(feature = "rayon")]
+        {
+            use rayon::prelude::*;
+            glyphs.par_iter().flat_map_iter(row).collect()
+        }
+        #[cfg(not(feature = "rayon"))]
+        {
+            glyphs.iter().flat_map(row).collect()
+        }
+    }
 
     /// Get the advance width in em units (normalized to 0-1 range per em).
     fn advance_em(&self, glyph_id: u16) -> Option<f32> {
