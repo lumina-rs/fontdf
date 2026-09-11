@@ -5,78 +5,51 @@
 
 use std::cmp::Ordering;
 
-/// A signed distance value with pseudo-distance for corner handling.
+/// A distance to one edge, with the alignment needed to break ties between
+/// edges that meet at a corner.
 ///
-/// The signed distance is positive outside the shape and negative inside.
-/// The pseudo-distance component helps handle corners correctly in MSDF generation.
-///
-/// When comparing distances, we use both the actual distance and the pseudo-distance
-/// to determine which edge is "closer" in a way that preserves sharp corners.
+/// **The sign alone does not say inside or outside.** An edge signs by which
+/// side of its own direction the point falls on, so the meaning depends on the
+/// contour's winding: inside is positive around a clockwise contour and
+/// negative around a counter-clockwise one.
+/// [`Contour::signed_distance`](crate::math::Contour::signed_distance) applies
+/// the winding and does yield inside-positive, matching the encoded field; the
+/// generator instead keeps the raw per-edge values and orients them against one
+/// non-zero winding test per pixel, because overlapping contours make
+/// per-contour winding the wrong authority. Whichever is in play, it is the
+/// caller's to know -- this type only carries the number.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SignedDistance {
-    /// The actual signed distance to the edge.
-    /// Positive = outside, Negative = inside.
+    /// Distance to the edge. Its magnitude is how far; its sign is which side
+    /// of the edge's own direction, which is not the same as inside or outside.
     pub distance: f32,
 
-    /// Pseudo-distance based on the dot product of the direction to the
-    /// closest point and the edge's direction at that point.
-    /// Used for tie-breaking when multiple edges are equidistant.
+    /// |cos| between the edge's direction and the vector to the point, so zero
+    /// is square on to the edge and one is pointing straight at it. Used to
+    /// choose between edges that are equidistant, which is the pair meeting at
+    /// a corner; the squarer one is the one that describes the outline there.
     pub dot: f32,
 }
 
 impl SignedDistance {
-    /// Infinite distance (used for initialization)
+    /// The starting value for a search for the nearest edge: infinitely far,
+    /// and maximally glancing so that it also loses every tie.
+    ///
+    /// Positive, not negative. Comparison goes through the magnitude, so the
+    /// sign never mattered operationally -- but this was `NEG_INFINITY`,
+    /// inherited from msdfgen, where it reads "infinitely outside" under that
+    /// project's inside-positive convention. Carried across to a type whose
+    /// sign means something else entirely, it only read as a side the sentinel
+    /// has no business claiming.
     pub const INFINITE: Self = Self {
-        distance: f32::NEG_INFINITY,
+        distance: f32::INFINITY,
         dot: 1.0,
-    };
-
-    /// Zero distance
-    pub const ZERO: Self = Self {
-        distance: 0.0,
-        dot: 0.0,
     };
 
     /// Create a new signed distance
     #[inline]
     pub const fn new(distance: f32, dot: f32) -> Self {
         Self { distance, dot }
-    }
-
-    /// Create a positive (outside) distance
-    #[inline]
-    pub fn positive(distance: f32) -> Self {
-        Self {
-            distance: distance.abs(),
-            dot: 0.0,
-        }
-    }
-
-    /// Create a negative (inside) distance
-    #[inline]
-    pub fn negative(distance: f32) -> Self {
-        Self {
-            distance: -distance.abs(),
-            dot: 0.0,
-        }
-    }
-
-    /// Absolute distance value
-    #[inline]
-    pub fn abs(&self) -> f32 {
-        self.distance.abs()
-    }
-
-    /// Returns true if this represents a point inside the shape
-    #[inline]
-    pub fn is_inside(&self) -> bool {
-        self.distance < 0.0
-    }
-
-    /// Returns true if this represents a point outside the shape
-    #[inline]
-    pub fn is_outside(&self) -> bool {
-        self.distance > 0.0
     }
 
     /// Compare two distances, considering both distance and pseudo-distance.
@@ -161,13 +134,22 @@ mod tests {
     }
 
     #[test]
-    fn test_signed_distance_inside_outside() {
-        let inside = SignedDistance::negative(1.0);
-        let outside = SignedDistance::positive(1.0);
-        assert!(inside.is_inside());
-        assert!(!inside.is_outside());
-        assert!(outside.is_outside());
-        assert!(!outside.is_inside());
+    fn infinite_loses_every_comparison() {
+        // The only thing the sentinel has to do. It is compared by magnitude,
+        // so a real edge must displace it from either side, and `dot` must not
+        // let it survive a tie either.
+        for candidate in [
+            SignedDistance::new(1.0, 0.0),
+            SignedDistance::new(-1.0, 0.0),
+            SignedDistance::new(f32::MAX, 1.0),
+        ] {
+            assert_eq!(
+                SignedDistance::INFINITE.select_closer(candidate),
+                candidate,
+                "{candidate:?} should displace the sentinel"
+            );
+        }
+        assert!(SignedDistance::INFINITE.distance.is_sign_positive());
     }
 
     #[test]

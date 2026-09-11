@@ -401,12 +401,25 @@ mod tests {
     fn test_contour_distance() {
         let c = make_square_contour();
 
-        // Point inside the square
+        // `signed_distance` is the layer that resolves winding, so unlike a
+        // bare edge it does promise inside-positive. The previous form of this
+        // assertion allowed `distance.abs() < 5.1` as an alternative, which is
+        // unconditionally true for a point 5 units inside a 10-unit square --
+        // it asserted nothing about the sign it exists to establish.
         let inside = c.signed_distance(Point2::new(5.0, 5.0));
-        assert!(inside.is_inside() || inside.distance.abs() < 5.1);
+        assert!(
+            inside.distance > 0.0,
+            "a point inside should read positive, got {}",
+            inside.distance
+        );
+        assert!((inside.distance - 5.0).abs() < 0.1);
 
-        // Point outside the square
         let outside = c.signed_distance(Point2::new(15.0, 5.0));
+        assert!(
+            outside.distance < 0.0,
+            "a point outside should read negative, got {}",
+            outside.distance
+        );
         assert!((outside.distance.abs() - 5.0).abs() < 0.1);
     }
 
