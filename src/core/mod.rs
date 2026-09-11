@@ -24,7 +24,7 @@ pub use contour_flattening::{
     has_overlapping_same_winding_contours,
 };
 pub use edge_coloring::{DEFAULT_ANGLE_THRESHOLD, color_edges};
-pub use error_correction::{ErrorCorrectionConfig, apply_error_correction};
+pub use error_correction::{ErrorCorrectionConfig, ErrorCorrectionMode};
 pub use generator::{
     GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds, median, median_u8,
 };

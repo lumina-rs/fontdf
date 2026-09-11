@@ -34,6 +34,9 @@ use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::contour_flattening::coordinate_cross_contour_colors;
 use super::edge_coloring::{color_edges, color_edges_optimized};
+use super::error_correction::{
+    ErrorCorrectionConfig, ErrorCorrectionMode, OutlineProbe, correct_errors,
+};
 use super::planarizer;
 use crate::error::Result;
 use crate::math::{EdgeSegment, Point2, Rect, Shape, ShapeIndex, SignedDistance};
@@ -216,13 +219,26 @@ pub struct GeneratedGlyph {
 /// This is the main entry point for generating distance fields from shapes.
 #[derive(Debug, Clone, Default)]
 pub struct MsdfGenerator {
-    // Currently stateless, but we keep the struct for future caching opportunities
+    /// How to remove the false edges a multi-channel encoding can introduce
+    /// between texels.
+    ///
+    /// [`generate`](Self::generate) takes this from its [`MsdfConfig`] instead,
+    /// which carries its own; this field is what the positional
+    /// [`generate_glyph`](Self::generate_glyph) entry point uses.
+    error_correction: ErrorCorrectionConfig,
 }
 
 impl MsdfGenerator {
     /// Create a new generator
     pub fn new() -> Self {
-        Self {}
+        Self::default()
+    }
+
+    /// Set how false edges between texels are removed, for
+    /// [`generate_glyph`](Self::generate_glyph).
+    pub fn with_error_correction(mut self, error_correction: ErrorCorrectionConfig) -> Self {
+        self.error_correction = error_correction;
+        self
     }
 
     /// Generate a distance field from a shape.
@@ -261,6 +277,13 @@ impl MsdfGenerator {
         // Step 2: Compute transform
         let bounds = shape.bounds();
         let (scale, translate_x, translate_y) = config.compute_transform(bounds);
+        let transform = GlyphTransform {
+            range: config.range,
+            scale,
+            inv_scale: 1.0 / scale,
+            translate_x,
+            translate_y,
+        };
 
         // Step 3: Create output bitmap
         let mut bitmap = Bitmap::new(config.width, config.height, config.format);
@@ -272,9 +295,11 @@ impl MsdfGenerator {
             }
             DistanceFieldFormat::Msdf => {
                 self.generate_msdf(shape, &mut bitmap, config, scale, translate_x, translate_y);
+                correct_field_errors(&mut bitmap, shape, &transform, &config.error_correction);
             }
             DistanceFieldFormat::Mtsdf => {
                 self.generate_mtsdf(shape, &mut bitmap, config, scale, translate_x, translate_y);
+                correct_field_errors(&mut bitmap, shape, &transform, &config.error_correction);
             }
         }
 
@@ -444,19 +469,11 @@ impl MsdfGenerator {
             }
             DistanceFieldFormat::Msdf => {
                 self.generate_glyph_msdf(shape, &mut bitmap, &transform);
-                // Apply error correction to fix artifacts at sharp inner corners
-                super::error_correction::apply_error_correction(
-                    &mut bitmap,
-                    &super::error_correction::ErrorCorrectionConfig::default(),
-                );
+                correct_field_errors(&mut bitmap, shape, &transform, &self.error_correction);
             }
             DistanceFieldFormat::Mtsdf => {
                 self.generate_glyph_mtsdf(shape, &mut bitmap, &transform);
-                // Apply error correction to fix artifacts at sharp inner corners
-                super::error_correction::apply_error_correction(
-                    &mut bitmap,
-                    &super::error_correction::ErrorCorrectionConfig::default(),
-                );
+                correct_field_errors(&mut bitmap, shape, &transform, &self.error_correction);
             }
         }
 
@@ -548,18 +565,9 @@ impl MsdfGenerator {
                 let min_abs_dist = min_abs_distance(shape, &index, point);
                 let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
 
-                // Apply error correction: if the multi-channel median differs significantly
-                // from the true SDF, correct the RGB channels to prevent artifacts at
-                // sharp inner corners (like the center of the letter X).
-                let (r_corrected, g_corrected, b_corrected) =
-                    Self::apply_error_correction(r, g, b, true_sdf);
-
-                let r_encoded =
-                    Bitmap::encode_distance(r_corrected * transform.scale, transform.range);
-                let g_encoded =
-                    Bitmap::encode_distance(g_corrected * transform.scale, transform.range);
-                let b_encoded =
-                    Bitmap::encode_distance(b_corrected * transform.scale, transform.range);
+                let r_encoded = Bitmap::encode_distance(r * transform.scale, transform.range);
+                let g_encoded = Bitmap::encode_distance(g * transform.scale, transform.range);
+                let b_encoded = Bitmap::encode_distance(b * transform.scale, transform.range);
                 let a_encoded =
                     Bitmap::encode_distance(true_sdf * transform.scale, transform.range);
 
@@ -568,58 +576,6 @@ impl MsdfGenerator {
                 bitmap.set_channel(x, y, 2, b_encoded);
                 bitmap.set_channel(x, y, 3, a_encoded);
             }
-        }
-    }
-
-    /// Apply error correction to MSDF channels using the true SDF.
-    ///
-    /// At sharp inner corners, the median of RGB channels can produce artifacts
-    /// because the three color distances don't correctly reconstruct the corner.
-    /// This function detects such cases by comparing the RGB median with the true
-    /// SDF and corrects the channel values when they diverge.
-    #[inline]
-    fn apply_error_correction(r: f32, g: f32, b: f32, true_sdf: f32) -> (f32, f32, f32) {
-        // Compute the median of RGB (what a shader would use for edge detection)
-        let med = median(r, g, b);
-
-        // Check if the median disagrees with the true SDF about inside/outside
-        // or if they differ significantly in magnitude
-        let sign_differs = (med > 0.0) != (true_sdf > 0.0);
-        let magnitude_error = (med - true_sdf).abs();
-
-        // Threshold for error correction (in shape units, not pixels)
-        // This should be small enough to catch artifacts but not affect normal edges
-        const ERROR_THRESHOLD: f32 = 0.01;
-
-        if sign_differs || magnitude_error > ERROR_THRESHOLD {
-            // The median is incorrect - this is likely an artifact at a sharp corner.
-            // Correct by adjusting the channel that's causing the most error.
-            //
-            // Strategy: Find which channel is furthest from the true SDF and
-            // clamp it to be consistent with the true SDF's sign.
-
-            let mut r_out = r;
-            let mut g_out = g;
-            let mut b_out = b;
-
-            // If sign differs, we need to flip the outlier channel(s)
-            if sign_differs {
-                // Find channels whose sign disagrees with true_sdf
-                if (r > 0.0) != (true_sdf > 0.0) {
-                    r_out = true_sdf;
-                }
-                if (g > 0.0) != (true_sdf > 0.0) {
-                    g_out = true_sdf;
-                }
-                if (b > 0.0) != (true_sdf > 0.0) {
-                    b_out = true_sdf;
-                }
-            }
-
-            (r_out, g_out, b_out)
-        } else {
-            // No correction needed
-            (r, g, b)
         }
     }
 
@@ -743,14 +699,10 @@ impl MsdfGenerator {
                 let min_abs_dist = min_abs_distance(shape, &index, point);
                 let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
 
-                // Apply error correction to fix artifacts at sharp inner corners
-                let (r_corrected, g_corrected, b_corrected) =
-                    Self::apply_error_correction(r, g, b, true_sdf);
-
                 // Scale to pixel units and encode
-                let r_encoded = Bitmap::encode_distance(r_corrected * scale, config.range);
-                let g_encoded = Bitmap::encode_distance(g_corrected * scale, config.range);
-                let b_encoded = Bitmap::encode_distance(b_corrected * scale, config.range);
+                let r_encoded = Bitmap::encode_distance(r * scale, config.range);
+                let g_encoded = Bitmap::encode_distance(g * scale, config.range);
+                let b_encoded = Bitmap::encode_distance(b * scale, config.range);
                 let a_encoded = Bitmap::encode_distance(true_sdf * scale, config.range);
 
                 bitmap.set_channel(x, y, 0, r_encoded);
@@ -874,6 +826,31 @@ impl MsdfGenerator {
     }
 }
 
+/// Remove false edges the multi-channel encoding introduced between texels.
+///
+/// Both generation paths end here so that an atlas glyph and a directly
+/// generated bitmap of the same outline agree.
+fn correct_field_errors(
+    bitmap: &mut Bitmap,
+    shape: &Shape,
+    transform: &GlyphTransform,
+    config: &ErrorCorrectionConfig,
+) {
+    if config.mode == ErrorCorrectionMode::Disabled {
+        return;
+    }
+    let index = shape.index();
+    let probe = OutlineProbe {
+        shape,
+        index: &index,
+        scale: transform.scale,
+        translate_x: transform.translate_x,
+        translate_y: transform.translate_y,
+        height: bitmap.height(),
+    };
+    correct_errors(bitmap, transform.range, Some(&probe), config);
+}
+
 /// Can an edge at squared lower-bound distance `bound_sq` beat a best-so-far of `best`?
 ///
 /// `SignedDistance::compare_with_tolerance` treats two distances as tied when they are
@@ -897,7 +874,7 @@ fn cannot_improve(bound_sq: f32, best: f32) -> bool {
 /// smallest absolute value, which is what the unpruned loops did; the per-contour
 /// `select_closer` chain is reproduced edge by edge so that the pseudo-distance
 /// tie-breaking still picks the same edge.
-fn min_abs_distance(shape: &Shape, index: &ShapeIndex, point: Point2) -> f32 {
+pub(super) fn min_abs_distance(shape: &Shape, index: &ShapeIndex, point: Point2) -> f32 {
     let mut best = f32::INFINITY;
 
     for (contour, contour_index) in shape.contours.iter().zip(&index.contours) {

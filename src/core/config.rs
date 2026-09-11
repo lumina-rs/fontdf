@@ -2,6 +2,7 @@
 
 use std::f32::consts::PI;
 
+use crate::core::error_correction::ErrorCorrectionConfig;
 use crate::error::{Error, Result};
 
 /// Distance field output format.
@@ -73,6 +74,11 @@ pub struct MsdfConfig {
     /// Overlap support - extends the distance field slightly beyond edges.
     /// Helps with rendering at very small sizes.
     pub overlap_support: bool,
+
+    /// How to remove the false edges a multi-channel encoding can introduce
+    /// between texels. Ignored for [`DistanceFieldFormat::Sdf`], which has a
+    /// single channel and so cannot have them.
+    pub error_correction: ErrorCorrectionConfig,
 }
 
 impl Default for MsdfConfig {
@@ -87,6 +93,7 @@ impl Default for MsdfConfig {
             angle_threshold: 3.0 * PI / 180.0, // 3 degrees
             optimized_coloring: false,
             overlap_support: false,
+            error_correction: ErrorCorrectionConfig::default(),
         }
     }
 }
@@ -104,6 +111,12 @@ impl MsdfConfig {
     /// Set the distance field range
     pub fn with_range(mut self, range: f32) -> Self {
         self.range = range;
+        self
+    }
+
+    /// Set how false edges between texels are removed.
+    pub fn with_error_correction(mut self, error_correction: ErrorCorrectionConfig) -> Self {
+        self.error_correction = error_correction;
         self
     }
 
