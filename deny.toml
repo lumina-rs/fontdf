@@ -7,10 +7,12 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 unmaintained = "workspace"
 yanked = "warn"
 ignore = [
-    # ttf-parser is unmaintained upstream (harfbuzz/ttf-parser#217) with no
-    # safe upgrade. It is this crate's core parser; moving off it (fully
-    # onto swash, or to a maintained fork) is real migration work, not a
-    # CI-time fix — tracked, not hidden: revisit when a successor exists.
+    # ttf-parser is unmaintained upstream (harfbuzz/ttf-parser#217). The
+    # advisory is informational, not a vulnerability: nothing is exploitable,
+    # so this is scheduled work rather than a CI-time fix. The successor it
+    # names is skrifa, already in the tree under `swash`. Worth doing before
+    # the first crates.io release: ttf_parser_bridge's public API exposes
+    # ttf-parser types, so breaking it is free until then and costly after.
     "RUSTSEC-2026-0192",
 ]
 
