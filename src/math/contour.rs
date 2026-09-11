@@ -292,20 +292,20 @@ impl Contour {
     /// Returns the indices of edges that start at corners.
     /// A corner is where the direction changes by more than `angle_threshold` radians.
     pub fn find_corners(&self, angle_threshold: f32) -> Vec<usize> {
-        if self.edges.is_empty() {
-            return Vec::new();
-        }
-
         let mut corners = Vec::new();
-        let n = self.edges.len();
 
-        for i in 0..n {
-            let prev_idx = if i == 0 { n - 1 } else { i - 1 };
+        // The contour is closed, so the edge before the first one is the last one.
+        // Chaining it in front pairs every edge with its predecessor in one pass.
+        let Some(last) = self.edges.last() else {
+            return corners;
+        };
+        let predecessors = std::iter::once(last).chain(self.edges.iter());
 
+        for (i, (prev, edge)) in predecessors.zip(&self.edges).enumerate() {
             // Direction at end of previous edge
-            let dir_out = self.edges[prev_idx].direction(1.0);
+            let dir_out = prev.direction(1.0);
             // Direction at start of current edge
-            let dir_in = self.edges[i].direction(0.0);
+            let dir_in = edge.direction(0.0);
 
             // Compute angle between directions
             let dot = dir_out.dot(dir_in).clamp(-1.0, 1.0);

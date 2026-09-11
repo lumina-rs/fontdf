@@ -52,6 +52,18 @@
 
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
+// The panic-free lints are about library code. A unit test asserts by panicking,
+// so `cargo clippy --all-targets` would otherwise deny the tests' own idiom; the
+// library itself is still covered by the lib-only pass, where this does not apply.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
 
 pub mod core;
 pub mod error;

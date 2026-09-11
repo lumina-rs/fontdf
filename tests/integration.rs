@@ -12,6 +12,14 @@
 // present; see tests/fonts/README.md. Without it this file would fail to
 // compile rather than simply not run.
 #![cfg(all(feature = "ttf-parser", feature = "atlas", test_fonts))]
+// Asserting by panic is what a test is for; the library's panic-free lints do not
+// apply to the tests that exercise it.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::core::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
@@ -292,10 +300,54 @@ fn test_font_atlas_multi_page() {
     let metadata = atlas.metadata();
     for glyph in &metadata.glyphs {
         assert!(
-            glyph.page < atlas.page_count() as u32,
+            u64::from(glyph.page) < atlas.page_count() as u64,
             "Page index should be valid"
         );
     }
+}
+
+/// Regression: `save` built each page's file name out of the whole base path and
+/// then re-joined it to that path's directory, so `--output sub/atlas` tried to
+/// write `sub/sub/atlas_0.png` and failed with "No such file or directory". An
+/// absolute base hid it, because joining an absolute path discards the prefix.
+#[cfg(all(feature = "serde", feature = "image"))]
+#[test]
+fn test_save_to_relative_subdirectory() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let mut atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(48.0)
+        .generate(&font_source, Charset::Custom(vec!['A', 'B', 'C']))
+        .expect("atlas generation should succeed");
+
+    // Cargo runs integration tests from the package root, so this stays inside
+    // target/. It has to be a *relative* path with a directory component: that is
+    // what the CLI passes through, and an absolute one papers over the bug.
+    let dir = std::path::Path::new("target").join(format!("fontdf-save-{}", std::process::id()));
+    let nested = dir.join("pages");
+    std::fs::create_dir_all(&nested).expect("failed to create temp dir");
+
+    atlas
+        .save(nested.join("atlas"))
+        .expect("saving to a relative subdirectory should succeed");
+    assert!(nested.join("atlas.json").is_file(), "metadata not written");
+    assert!(nested.join("atlas_0.png").is_file(), "page not written");
+
+    // The metadata names the page relative to itself, so the pair can be moved.
+    for page in &atlas.metadata().atlas.pages {
+        assert_eq!(
+            page.image,
+            std::path::Path::new(&page.image)
+                .file_name()
+                .expect("page image should have a file name")
+                .to_string_lossy(),
+            "page image should be a bare file name"
+        );
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[cfg(feature = "serde")]

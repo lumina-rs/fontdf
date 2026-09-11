@@ -141,7 +141,8 @@ fn generate_combined_preview(
 
     let chars: Vec<char> = CJK_TEST_CHARS.iter().map(|(c, _)| *c).collect();
     let cols = 4u32;
-    let rows = ((chars.len() as u32) + cols - 1) / cols;
+    let count = u32::try_from(chars.len())?;
+    let rows = count.div_ceil(cols);
 
     let padding = 4u32;
     let cell_size = glyph_size + padding * 2;
@@ -153,8 +154,9 @@ fn generate_combined_preview(
     let mut combined: RgbImage = ImageBuffer::from_pixel(width, height, Rgb([32, 32, 32]));
 
     for (i, ch) in chars.iter().enumerate() {
-        let col = (i as u32) % cols;
-        let row = (i as u32) / cols;
+        let i = u32::try_from(i)?;
+        let col = i % cols;
+        let row = i / cols;
 
         let Some(ttf_shape) = TtfShape::from_char(face, *ch) else {
             continue;

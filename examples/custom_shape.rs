@@ -72,10 +72,9 @@ fn create_star(points: usize, outer_radius: f32, inner_radius: f32, center: Poin
         vertices.push(Point2::new(x, y));
     }
 
-    // Create line segments connecting vertices
-    for i in 0..vertices.len() {
-        let start = vertices[i];
-        let end = vertices[(i + 1) % vertices.len()];
+    // Create line segments connecting vertices, closing the loop from the last
+    // vertex back to the first
+    for (&start, &end) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
         contour.add_line(start, end);
     }
 

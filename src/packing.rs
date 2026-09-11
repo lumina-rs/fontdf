@@ -251,8 +251,9 @@ impl SkylinePacker {
         // Find the best position (lowest y that fits)
         let (best_idx, best_y) = self.find_best_position(width, height)?;
 
-        // Place the rectangle
-        let x = self.skyline[best_idx].x;
+        // Place the rectangle. `find_best_position` returned this index, so the
+        // lookup succeeds; `?` says so without a panic if that ever stops holding.
+        let x = self.skyline.get(best_idx)?.x;
         let y = best_y;
 
         // Update skyline
@@ -282,13 +283,14 @@ impl SkylinePacker {
             // Find the maximum height needed to place at this position
             let mut y = node.y;
             let mut remaining_width = width;
-            let mut j = i;
 
-            while remaining_width > 0 && j < self.skyline.len() {
-                y = y.max(self.skyline[j].y);
-                let take = remaining_width.min(self.skyline[j].width);
+            for spanned in self.skyline.iter().skip(i) {
+                if remaining_width == 0 {
+                    break;
+                }
+                y = y.max(spanned.y);
+                let take = remaining_width.min(spanned.width);
                 remaining_width = remaining_width.saturating_sub(take);
-                j += 1;
             }
 
             // Check if it fits vertically
@@ -314,13 +316,16 @@ impl SkylinePacker {
     fn calculate_waste(&self, start_idx: usize, width: u32, y: u32) -> u32 {
         let mut waste = 0;
         let mut remaining_width = width;
-        let mut i = start_idx;
 
-        while remaining_width > 0 && i < self.skyline.len() {
-            let take = remaining_width.min(self.skyline[i].width);
-            waste += take * (y - self.skyline[i].y);
+        for node in self.skyline.iter().skip(start_idx) {
+            if remaining_width == 0 {
+                break;
+            }
+            let take = remaining_width.min(node.width);
+            // `y` is the maximum over exactly these nodes, so it is never below
+            // `node.y`; saturating keeps an underflow from being a panic if it is.
+            waste += take * y.saturating_sub(node.y);
             remaining_width = remaining_width.saturating_sub(take);
-            i += 1;
         }
 
         waste
@@ -338,28 +343,28 @@ impl SkylinePacker {
         // Remove covered nodes and insert new one
         let mut nodes_to_remove = 0;
         let x_end = x + width;
-        let start_x = self.skyline[start_idx].x;
+        let Some(&start_node) = self.skyline.get(start_idx) else {
+            return;
+        };
 
         // Find nodes that are completely covered
         let mut i = start_idx;
-        while i < self.skyline.len() && self.skyline[i].x < x_end {
-            let node_end = self.skyline[i].x + self.skyline[i].width;
-            if node_end <= x_end {
-                nodes_to_remove += 1;
-            } else {
-                // This node is partially covered
+        for node in self.skyline.iter().skip(start_idx) {
+            if node.x >= x_end || node.x + node.width > x_end {
+                // Past the rectangle, or only partially covered by it.
                 break;
             }
+            nodes_to_remove += 1;
             i += 1;
         }
 
         // Handle partial coverage at the start
         let mut new_nodes = Vec::new();
-        if start_x < x {
+        if start_node.x < x {
             new_nodes.push(SkylineNode {
-                x: start_x,
-                y: self.skyline[start_idx].y,
-                width: x - start_x,
+                x: start_node.x,
+                y: start_node.y,
+                width: x - start_node.x,
             });
         }
 
@@ -367,10 +372,9 @@ impl SkylinePacker {
         new_nodes.push(new_node);
 
         // Handle partial coverage at the end
-        if i < self.skyline.len() && self.skyline[i].x < x_end {
-            let node = &self.skyline[i];
+        if let Some(node) = self.skyline.get(i) {
             let node_end = node.x + node.width;
-            if node_end > x_end {
+            if node.x < x_end && node_end > x_end {
                 new_nodes.push(SkylineNode {
                     x: x_end,
                     y: node.y,
@@ -391,9 +395,12 @@ impl SkylinePacker {
     /// Merge adjacent skyline nodes that have the same height.
     fn merge_nodes(&mut self) {
         let mut i = 0;
-        while i + 1 < self.skyline.len() {
-            if self.skyline[i].y == self.skyline[i + 1].y {
-                self.skyline[i].width += self.skyline[i + 1].width;
+        while let Some(&next) = self.skyline.get(i + 1) {
+            let Some(node) = self.skyline.get_mut(i) else {
+                break;
+            };
+            if node.y == next.y {
+                node.width += next.width;
                 self.skyline.remove(i + 1);
             } else {
                 i += 1;
@@ -522,7 +529,9 @@ impl MaxRectsPacker {
     ///
     /// Returns true if the free rectangle was removed (and split into new ones).
     fn split_free_rect(&mut self, idx: usize, placed: &FreeRect) -> bool {
-        let free = self.free_rects[idx];
+        let Some(&free) = self.free_rects.get(idx) else {
+            return false;
+        };
 
         // Check if they intersect
         if placed.x >= free.x + free.width
@@ -584,10 +593,9 @@ impl MaxRectsPacker {
         let mut i = 0;
         while i < self.free_rects.len() {
             let mut j = i + 1;
-            while j < self.free_rects.len() {
-                let ri = self.free_rects[i];
-                let rj = self.free_rects[j];
-
+            // Both are re-read every pass: removing `i` below shifts a different
+            // rectangle into both positions, and the loop carries on from there.
+            while let (Some(&ri), Some(&rj)) = (self.free_rects.get(i), self.free_rects.get(j)) {
                 // Check if ri contains rj
                 if ri.x <= rj.x
                     && ri.y <= rj.y

@@ -93,7 +93,11 @@ impl ForcedCorners {
 fn add_split_if_valid(splits: &mut [Vec<Vec<f32>>], c_idx: usize, e_idx: usize, t: f32) {
     const EPS: f32 = 1e-4;
     if t > EPS && t < 1.0 - EPS {
-        splits[c_idx][e_idx].push(t);
+        // `splits` is built to mirror the shape, so a miss here would mean the two
+        // have drifted apart; drop the split rather than panic on the mismatch.
+        if let Some(edge_splits) = splits.get_mut(c_idx).and_then(|c| c.get_mut(e_idx)) {
+            edge_splits.push(t);
+        }
     }
 }
 
@@ -110,7 +114,6 @@ fn add_split_if_valid(splits: &mut [Vec<Vec<f32>>], c_idx: usize, e_idx: usize, 
 ///
 /// A `ForcedCorners` structure containing the indices of edges where forced
 /// color transitions should occur.
-#[allow(clippy::needless_range_loop)]
 pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
     let mut forced_corners = ForcedCorners::new();
 
@@ -122,19 +125,16 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
         .map(|c| vec![Vec::new(); c.edges.len()])
         .collect();
 
-    // Compare all unique pairs of edges
+    // Compare all unique pairs of edges. `enumerate().skip(n)` keeps the original
+    // indices while starting partway in, so each pair is still visited once.
     let contours = &shape.contours;
-    for c1_idx in 0..contours.len() {
-        for e1_idx in 0..contours[c1_idx].edges.len() {
-            let edge1 = &contours[c1_idx].edges[e1_idx];
-
+    for (c1_idx, contour1) in contours.iter().enumerate() {
+        for (e1_idx, edge1) in contour1.edges.iter().enumerate() {
             // Compare with subsequent edges (avoid duplicate checks)
-            for c2_idx in c1_idx..contours.len() {
+            for (c2_idx, contour2) in contours.iter().enumerate().skip(c1_idx) {
                 let start_e2 = if c1_idx == c2_idx { e1_idx + 1 } else { 0 };
 
-                for e2_idx in start_e2..contours[c2_idx].edges.len() {
-                    let edge2 = &contours[c2_idx].edges[e2_idx];
-
+                for (e2_idx, edge2) in contour2.edges.iter().enumerate().skip(start_e2) {
                     // Bounding box early-out
                     if edge1.bounds().intersection(&edge2.bounds()).is_none() {
                         continue;
@@ -215,13 +215,12 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
     }
 
     // Apply splits to each contour
-    for (c_idx, contour) in shape.contours.iter_mut().enumerate() {
+    for ((c_idx, contour), contour_splits) in shape.contours.iter_mut().enumerate().zip(&mut splits)
+    {
         let mut new_edges = Vec::with_capacity(contour.edges.len());
         let mut new_edge_idx = 0usize;
 
-        for (e_idx, edge) in contour.edges.iter().enumerate() {
-            let edge_splits = &mut splits[c_idx][e_idx];
-
+        for (edge, edge_splits) in contour.edges.iter().zip(contour_splits.iter_mut()) {
             if edge_splits.is_empty() {
                 // No splits needed, keep edge as-is
                 new_edges.push(edge.clone());

@@ -39,6 +39,17 @@ pub fn color_edges(shape: &mut Shape, angle_threshold: f32, forced_corners: &For
     }
 }
 
+/// Set one edge's colour, ignoring an index the contour does not have.
+///
+/// The colouring passes below walk corner indices and wrap them modulo the edge
+/// count, so the index is always in range for a contour they were derived from;
+/// a stale corner list skips the edge instead of taking the process down.
+fn set_edge_color(contour: &mut Contour, idx: usize, color: EdgeColor) {
+    if let Some(edge) = contour.edges.get_mut(idx) {
+        edge.set_color(color);
+    }
+}
+
 /// Color edges in a single contour.
 fn color_contour_edges(
     contour: &mut Contour,
@@ -51,8 +62,8 @@ fn color_contour_edges(
     }
 
     // Single edge contour - give it white (all channels)
-    if contour.edges.len() == 1 {
-        contour.edges[0].set_color(EdgeColor::WHITE);
+    if let [only] = contour.edges.as_mut_slice() {
+        only.set_color(EdgeColor::WHITE);
         return;
     }
 
@@ -75,16 +86,19 @@ fn find_corner_indices(
     angle_threshold: f32,
     forced_corners: &ForcedCorners,
 ) -> Vec<usize> {
-    let n = contour.edges.len();
     let mut corners = Vec::new();
 
-    for i in 0..n {
-        let prev_idx = if i == 0 { n - 1 } else { i - 1 };
+    // The contour is closed, so the edge before the first one is the last one.
+    let Some(last) = contour.edges.last() else {
+        return corners;
+    };
+    let predecessors = std::iter::once(last).chain(contour.edges.iter());
 
+    for (i, (prev, edge)) in predecessors.zip(&contour.edges).enumerate() {
         // Direction at end of previous edge
-        let dir_prev = contour.edges[prev_idx].direction(1.0);
+        let dir_prev = prev.direction(1.0);
         // Direction at start of current edge
-        let dir_curr = contour.edges[i].direction(0.0);
+        let dir_curr = edge.direction(0.0);
 
         // Check if this edge is a forced corner from intersection resolution
         let is_forced = forced_corners.is_forced(contour_idx, i);
@@ -118,8 +132,8 @@ fn color_smooth_contour(contour: &mut Contour) {
     // Use a simple alternating pattern
     let colors = [EdgeColor::CYAN, EdgeColor::MAGENTA, EdgeColor::YELLOW];
 
-    for (i, edge) in contour.edges.iter_mut().enumerate() {
-        edge.set_color(colors[i % 3]);
+    for (edge, color) in contour.edges.iter_mut().zip(colors.into_iter().cycle()) {
+        edge.set_color(color);
     }
 }
 
@@ -154,25 +168,29 @@ fn color_cornered_contour(contour: &mut Contour, corners: &[usize]) {
     // - MAGENTA + CYAN   = (R+B) + (G+B) = R+G+B ✓
     let group_colors = [EdgeColor::CYAN, EdgeColor::YELLOW, EdgeColor::MAGENTA];
 
-    // Color each edge group (edges between consecutive corners)
-    for corner_idx in 0..num_corners {
-        let start = corners[corner_idx];
-        let end = corners[(corner_idx + 1) % num_corners];
-
-        // Determine the range of edges in this group
-        let edge_indices: Vec<usize> = if start < end {
-            (start..end).collect()
-        } else {
-            // Wrap around
-            (start..n).chain(0..end).collect()
+    // Color each edge group (edges between consecutive corners), cycling through
+    // the dual-channel colors.
+    for ((corner_idx, &start), color) in corners
+        .iter()
+        .enumerate()
+        .zip(group_colors.into_iter().cycle())
+    {
+        // The group ends at the next corner, wrapping back to the first.
+        let Some(&end) = corners.get(corner_idx + 1).or_else(|| corners.first()) else {
+            continue;
         };
 
-        // Choose color for this group - cycle through dual-channel colors
-        let color = group_colors[corner_idx % 3];
+        // Determine the range of edges in this group
+        let (head, tail) = if start < end {
+            (start..end, 0..0)
+        } else {
+            // Wrap around
+            (start..n, 0..end)
+        };
 
         // Set color for all edges in this group
-        for &idx in &edge_indices {
-            contour.edges[idx].set_color(color);
+        for idx in head.chain(tail) {
+            set_edge_color(contour, idx, color);
         }
     }
 }
@@ -181,43 +199,31 @@ fn color_cornered_contour(contour: &mut Contour, corners: &[usize]) {
 fn fix_two_corner_coloring(contour: &mut Contour, corners: &[usize]) {
     let n = contour.edges.len();
 
-    // First group: corner[0] to corner[1]
-    let start1 = corners[0];
-    let end1 = corners[1];
-
-    // Second group: corner[1] to corner[0] (wrapping)
-    let start2 = corners[1];
-    let end2 = corners[0];
+    // The caller reaches here only with exactly two corners.
+    let &[first, second] = corners else {
+        return;
+    };
 
     // Assign colors
-    // First group gets CYAN (green + blue)
-    for i in start1..end1 {
-        contour.edges[i].set_color(EdgeColor::CYAN);
+    // First group (first corner to second) gets CYAN (green + blue)
+    for idx in first..second {
+        set_edge_color(contour, idx, EdgeColor::CYAN);
     }
 
-    // Second group gets YELLOW (red + green)
-    if start2 < end2 {
-        for i in start2..end2 {
-            contour.edges[i].set_color(EdgeColor::YELLOW);
-        }
+    // Second group (second corner back to the first, wrapping) gets YELLOW (red + green)
+    let (head, tail) = if second < first {
+        (second..first, 0..0)
     } else {
-        for i in start2..n {
-            contour.edges[i].set_color(EdgeColor::YELLOW);
-        }
-        for i in 0..end2 {
-            contour.edges[i].set_color(EdgeColor::YELLOW);
-        }
+        (second..n, 0..first)
+    };
+    for idx in head.chain(tail) {
+        set_edge_color(contour, idx, EdgeColor::YELLOW);
     }
 
     // Corner edges get MAGENTA (connects both groups)
     // This ensures all 3 channels are present at corners
-    if !contour.edges.is_empty() {
-        // The edge AT each corner position
-        contour.edges[corners[0]].set_color(EdgeColor::MAGENTA);
-        if corners[1] < contour.edges.len() {
-            contour.edges[corners[1]].set_color(EdgeColor::MAGENTA);
-        }
-    }
+    set_edge_color(contour, first, EdgeColor::MAGENTA);
+    set_edge_color(contour, second, EdgeColor::MAGENTA);
 }
 
 /// Compute the angle at a point between incoming and outgoing directions.
@@ -251,8 +257,8 @@ fn color_contour_optimized(
         return;
     }
 
-    if contour.edges.len() == 1 {
-        contour.edges[0].set_color(EdgeColor::WHITE);
+    if let [only] = contour.edges.as_mut_slice() {
+        only.set_color(EdgeColor::WHITE);
         return;
     }
 
@@ -275,9 +281,11 @@ fn color_contour_optimized(
         } else {
             corner_idx - 1
         };
-        let dir_in = contour.edges[prev_idx].direction(1.0);
-        let dir_out = contour.edges[corner_idx].direction(0.0);
-        let angle = compute_corner_angle(dir_in, dir_out);
+        let (Some(prev), Some(curr)) = (contour.edges.get(prev_idx), contour.edges.get(corner_idx))
+        else {
+            continue;
+        };
+        let angle = compute_corner_angle(prev.direction(1.0), curr.direction(0.0));
 
         // A corner is "sharp" if the angle is > 45 degrees
         let is_sharp = angle > PI / 4.0;
@@ -289,25 +297,28 @@ fn color_contour_optimized(
 
     // Use graph coloring approach
     // Each edge group is a node, corners define edges between nodes
-    let num_groups = corners.len();
-
+    //
     // Use dual-channel colors to ensure all 3 channels present at corners
     // (See color_cornered_contour for detailed explanation)
     let colors = [EdgeColor::CYAN, EdgeColor::YELLOW, EdgeColor::MAGENTA];
 
-    for (group_idx, &(start_corner, _, _)) in corner_info.iter().enumerate() {
-        let end_corner = if group_idx + 1 < num_groups {
-            corner_info[group_idx + 1].0
-        } else {
-            corner_info[0].0
+    for ((group_idx, &(start_corner, _, _)), color) in corner_info
+        .iter()
+        .enumerate()
+        .zip(colors.into_iter().cycle())
+    {
+        // The group ends at the next corner, wrapping back to the first.
+        let Some(&(end_corner, _, _)) = corner_info
+            .get(group_idx + 1)
+            .or_else(|| corner_info.first())
+        else {
+            continue;
         };
-
-        let color = colors[group_idx % 3];
 
         // Color edges in this group
         let mut idx = start_corner;
         loop {
-            contour.edges[idx].set_color(color);
+            set_edge_color(contour, idx, color);
             idx = (idx + 1) % n;
             if idx == end_corner {
                 break;

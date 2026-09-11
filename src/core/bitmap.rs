@@ -122,44 +122,73 @@ impl Bitmap {
         self.data
     }
 
-    /// Get the byte offset for a pixel at (x, y)
-    fn pixel_offset(&self, x: u32, y: u32) -> usize {
+    /// Get the byte offset for a pixel at (x, y).
+    ///
+    /// Returns `None` when the coordinates fall outside the bitmap. Row-major
+    /// addressing folds an out-of-range `x` into the next row rather than off the
+    /// end of the buffer, so the width has to be checked, not just the total length.
+    fn pixel_offset(&self, x: u32, y: u32) -> Option<usize> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
         let channels = self.channels();
-        ((y as usize) * (self.width as usize) + (x as usize)) * channels
+        Some(((y as usize) * (self.width as usize) + (x as usize)) * channels)
     }
 
-    /// Set a single channel value at (x, y)
+    /// Set a single channel value at (x, y).
+    ///
+    /// Coordinates outside the bitmap, or a channel the format does not have, are
+    /// ignored.
     pub fn set_channel(&mut self, x: u32, y: u32, channel: usize, value: u8) {
-        let offset = self.pixel_offset(x, y);
-        if channel < self.channels() {
-            self.data[offset + channel] = value;
+        if channel >= self.channels() {
+            return;
+        }
+        let Some(offset) = self.pixel_offset(x, y) else {
+            return;
+        };
+        if let Some(slot) = self.data.get_mut(offset + channel) {
+            *slot = value;
         }
     }
 
-    /// Get a single channel value at (x, y)
+    /// Get a single channel value at (x, y).
+    ///
+    /// Coordinates outside the bitmap, or a channel the format does not have, read
+    /// as 128 — the encoding of zero distance.
     pub fn get_channel(&self, x: u32, y: u32, channel: usize) -> u8 {
-        let offset = self.pixel_offset(x, y);
-        if channel < self.channels() {
-            self.data[offset + channel]
-        } else {
-            128
+        if channel >= self.channels() {
+            return 128;
         }
+        self.pixel_offset(x, y)
+            .and_then(|offset| self.data.get(offset + channel).copied())
+            .unwrap_or(128)
     }
 
-    /// Set all channels at (x, y) from a slice
+    /// Set all channels at (x, y) from a slice.
+    ///
+    /// Values beyond the format's channel count are ignored, as are coordinates
+    /// outside the bitmap.
     pub fn set_pixel(&mut self, x: u32, y: u32, values: &[u8]) {
-        let offset = self.pixel_offset(x, y);
         let channels = self.channels();
-        for (i, &v) in values.iter().take(channels).enumerate() {
-            self.data[offset + i] = v;
+        let Some(offset) = self.pixel_offset(x, y) else {
+            return;
+        };
+        let Some(pixel) = self.data.get_mut(offset..offset + channels) else {
+            return;
+        };
+        for (slot, &v) in pixel.iter_mut().zip(values) {
+            *slot = v;
         }
     }
 
-    /// Get all channels at (x, y)
+    /// Get all channels at (x, y).
+    ///
+    /// Returns an empty slice for coordinates outside the bitmap.
     pub fn get_pixel(&self, x: u32, y: u32) -> &[u8] {
-        let offset = self.pixel_offset(x, y);
         let channels = self.channels();
-        &self.data[offset..offset + channels]
+        self.pixel_offset(x, y)
+            .and_then(|offset| self.data.get(offset..offset + channels))
+            .unwrap_or(&[])
     }
 
     /// Encode a signed distance value to a byte (0-255).

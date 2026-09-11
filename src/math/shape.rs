@@ -75,12 +75,13 @@ impl Shape {
     /// This ensures the outermost contour is clockwise and holes are
     /// counter-clockwise (standard TrueType convention).
     pub fn normalize_winding(&mut self) {
-        if self.contours.is_empty() {
+        // Find the outermost contour (largest bounding box area). Reversing a contour
+        // does not move its points, so these bounds stay valid for the pass below.
+        let Some(first) = self.contours.first() else {
             return;
-        }
-
-        // Find the outermost contour (largest bounding box area)
+        };
         let mut outer_idx = 0;
+        let mut outer_bounds = first.bounds();
         let mut max_area = f32::NEG_INFINITY;
 
         for (i, contour) in self.contours.iter().enumerate() {
@@ -89,40 +90,33 @@ impl Shape {
             if area > max_area {
                 max_area = area;
                 outer_idx = i;
+                outer_bounds = bounds;
             }
         }
 
-        // Determine the winding of the outer contour
-        let outer_winding = self.contours[outer_idx].winding();
-
         // We want outer to be clockwise (standard convention)
-        let should_reverse_outer = outer_winding == Winding::CounterClockwise;
-
-        if should_reverse_outer {
-            self.contours[outer_idx].reverse();
+        if let Some(outer) = self.contours.get_mut(outer_idx) {
+            if outer.winding() == Winding::CounterClockwise {
+                outer.reverse();
+            }
         }
 
         // For all other contours, determine if they're holes
         // A contour is a hole if it's contained within another contour
-        for i in 0..self.contours.len() {
+        for (i, contour) in self.contours.iter_mut().enumerate() {
             if i == outer_idx {
                 continue;
             }
 
             // Simple heuristic: if the contour's center is inside the outer contour's bounds,
             // it's likely a hole and should be counter-clockwise
-            let center = self.contours[i].bounds().center();
-            let outer_bounds = self.contours[outer_idx].bounds();
-
-            let is_inside = outer_bounds.contains(center);
-            let current_winding = self.contours[i].winding();
+            let is_inside = outer_bounds.contains(contour.bounds().center());
 
             // Holes should be counter-clockwise, filled regions should be clockwise
             // Reverse if winding doesn't match expected direction
-            let should_be_ccw = is_inside;
-            let is_ccw = current_winding == Winding::CounterClockwise;
-            if should_be_ccw != is_ccw {
-                self.contours[i].reverse();
+            let is_ccw = contour.winding() == Winding::CounterClockwise;
+            if is_inside != is_ccw {
+                contour.reverse();
             }
         }
     }

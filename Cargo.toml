@@ -70,10 +70,11 @@ required-features = ["cli"]
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
-# clippy::indexing_slicing is NOT enabled yet: 110 sites across the geometry
-# and packing code index without a bounds proof. Auditing them (converting to
-# .get()/slice patterns, or documenting the invariant) is worthwhile follow-up
-# work; turning the lint on before that would just wall off the build.
+# Indexing is the other way a library panics, and the geometry and packing code
+# is full of indices derived from one collection and used against another. All
+# 110 sites were converted to .get()/slice patterns or iterator pairs, so the
+# lint holds the line rather than recording a number to fix later.
+indexing_slicing = "deny"
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"
 cast_possible_wrap = "warn"

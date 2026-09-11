@@ -285,11 +285,11 @@ fn deduplicate_intersections(intersections: &mut Vec<(f32, f32)>, tolerance: f32
     intersections.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut i = 0;
-    while i < intersections.len() {
+    while let Some(&(t1, t2)) = intersections.get(i) {
         let mut j = i + 1;
-        while j < intersections.len() {
-            let di = (intersections[i].0 - intersections[j].0).abs();
-            let dj = (intersections[i].1 - intersections[j].1).abs();
+        while let Some(&(other_t1, other_t2)) = intersections.get(j) {
+            let di = (t1 - other_t1).abs();
+            let dj = (t2 - other_t2).abs();
             if di < tolerance && dj < tolerance {
                 intersections.remove(j);
             } else {

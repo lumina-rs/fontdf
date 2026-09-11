@@ -102,17 +102,16 @@ impl Args {
             for range_str in ranges_str.split(',') {
                 let range_str = range_str.trim();
                 let parts: Vec<&str> = range_str.split('-').collect();
-                if parts.len() != 2 {
+                let [low, high] = parts.as_slice() else {
                     return Err(Error::invalid_argument(format!(
                         "Invalid unicode range '{}', expected format XXXX-YYYY",
                         range_str
                     )));
-                }
-                let start = u32::from_str_radix(parts[0], 16).map_err(|_| {
-                    Error::invalid_argument(format!("Invalid hex value '{}'", parts[0]))
-                })?;
-                let end = u32::from_str_radix(parts[1], 16).map_err(|_| {
-                    Error::invalid_argument(format!("Invalid hex value '{}'", parts[1]))
+                };
+                let start = u32::from_str_radix(low, 16)
+                    .map_err(|_| Error::invalid_argument(format!("Invalid hex value '{}'", low)))?;
+                let end = u32::from_str_radix(high, 16).map_err(|_| {
+                    Error::invalid_argument(format!("Invalid hex value '{}'", high))
                 })?;
                 let start_char = char::from_u32(start).ok_or_else(|| {
                     Error::invalid_argument(format!("Invalid codepoint {:X}", start))

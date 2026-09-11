@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let glyphs_on_page = metadata
             .glyphs
             .iter()
-            .filter(|g| g.page == i as u32)
+            .filter(|g| u64::from(g.page) == i as u64)
             .count();
         println!(
             "  Page {}: {}x{} ({} glyphs)",

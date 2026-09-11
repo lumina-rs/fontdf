@@ -35,11 +35,8 @@ pub fn has_overlapping_same_winding_contours(shape: &mut Shape) -> bool {
     }
 
     // Check for overlapping bounding boxes
-    for i in 0..cw_contours.len() {
-        for j in (i + 1)..cw_contours.len() {
-            let (_, bounds_i) = &cw_contours[i];
-            let (_, bounds_j) = &cw_contours[j];
-
+    for (i, (_, bounds_i)) in cw_contours.iter().enumerate() {
+        for (_, bounds_j) in cw_contours.iter().skip(i + 1) {
             if bounds_i.intersection(bounds_j).is_some() {
                 return true;
             }
@@ -104,41 +101,42 @@ fn group_corners_by_location(
     let mut corners: Vec<CornerEdge> = Vec::new();
 
     for idx in forced_corners.iter() {
-        if idx.contour < shape.contours.len() && idx.edge < shape.contours[idx.contour].edges.len()
-        {
-            let edge = &shape.contours[idx.contour].edges[idx.edge];
-            corners.push(CornerEdge {
-                contour_idx: idx.contour,
-                edge_idx: idx.edge,
-                position: edge.start(),
-            });
-        }
+        // A corner naming an edge the shape no longer has is stale, not fatal.
+        let Some(edge) = shape
+            .contours
+            .get(idx.contour)
+            .and_then(|contour| contour.edges.get(idx.edge))
+        else {
+            continue;
+        };
+
+        corners.push(CornerEdge {
+            contour_idx: idx.contour,
+            edge_idx: idx.edge,
+            position: edge.start(),
+        });
     }
 
-    // Group by spatial proximity
+    // Group by spatial proximity. The first ungrouped corner anchors a group and
+    // claims every later corner within tolerance of it; consuming the queue as we go
+    // says that directly, and keeps the original order within each group.
     const TOLERANCE: f32 = 1e-4;
     let mut groups: Vec<Vec<CornerEdge>> = Vec::new();
-    let mut used: Vec<bool> = vec![false; corners.len()];
+    let mut remaining: std::collections::VecDeque<CornerEdge> = corners.into();
 
-    for i in 0..corners.len() {
-        if used[i] {
-            continue;
-        }
+    while let Some(anchor) = remaining.pop_front() {
+        let position = anchor.position;
+        let mut group = vec![anchor];
+        let mut ungrouped = std::collections::VecDeque::with_capacity(remaining.len());
 
-        let mut group = vec![corners[i].clone()];
-        used[i] = true;
-
-        for j in (i + 1)..corners.len() {
-            if used[j] {
-                continue;
-            }
-
-            let dist = corners[i].position.distance(corners[j].position);
-            if dist < TOLERANCE {
-                group.push(corners[j].clone());
-                used[j] = true;
+        for corner in remaining.drain(..) {
+            if position.distance(corner.position) < TOLERANCE {
+                group.push(corner);
+            } else {
+                ungrouped.push_back(corner);
             }
         }
+        remaining = ungrouped;
 
         // Only keep groups with edges from different contours
         if group
@@ -162,12 +160,21 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
     let mut has_green = false;
     let mut has_blue = false;
 
-    // Also collect edges by contour
-    let mut edges_by_contour: std::collections::HashMap<usize, Vec<usize>> =
-        std::collections::HashMap::new();
+    // Also collect edges by contour. This is a BTreeMap, not a HashMap, because the
+    // search below stops at the first contour with more than one edge here: with
+    // HashMap's per-process iteration order that pick, and so the recoloured edge and
+    // the generated atlas, could differ between runs on the same font.
+    let mut edges_by_contour: std::collections::BTreeMap<usize, Vec<usize>> =
+        std::collections::BTreeMap::new();
 
     for corner in group {
-        let edge = &shape.contours[corner.contour_idx].edges[corner.edge_idx];
+        let Some(edge) = shape
+            .contours
+            .get(corner.contour_idx)
+            .and_then(|contour| contour.edges.get(corner.edge_idx))
+        else {
+            continue;
+        };
         let color = edge.color();
 
         has_red |= color.red;
@@ -198,11 +205,11 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
     let mut best_edge_idx = None;
 
     for (contour_idx, edge_indices) in &edges_by_contour {
-        if edge_indices.len() > 1 {
+        if let [first, _, ..] = edge_indices.as_slice() {
             // This contour has multiple edges at the intersection
             // Recoloring one won't leave it without color coverage
             best_contour = Some(*contour_idx);
-            best_edge_idx = Some(edge_indices[0]);
+            best_edge_idx = Some(*first);
             break;
         }
     }
@@ -217,7 +224,13 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
 
     // Apply the color adjustment
     if let (Some(c_idx), Some(e_idx)) = (best_contour, best_edge_idx) {
-        shape.contours[c_idx].edges[e_idx].set_color(missing_color);
+        if let Some(edge) = shape
+            .contours
+            .get_mut(c_idx)
+            .and_then(|contour| contour.edges.get_mut(e_idx))
+        {
+            edge.set_color(missing_color);
+        }
     }
 }
 
@@ -245,24 +258,36 @@ pub fn find_connected_contour_groups(shape: &mut Shape) -> Vec<Vec<usize>> {
     let mut parent: Vec<usize> = (0..n).collect();
 
     fn find(parent: &mut [usize], i: usize) -> usize {
-        if parent[i] != i {
-            parent[i] = find(parent, parent[i]);
+        let Some(&p) = parent.get(i) else {
+            return i;
+        };
+        if p == i {
+            return i;
         }
-        parent[i]
+
+        // Path compression: point this entry straight at the root.
+        let root = find(parent, p);
+        if let Some(slot) = parent.get_mut(i) {
+            *slot = root;
+        }
+        root
     }
 
     fn union(parent: &mut [usize], i: usize, j: usize) {
         let pi = find(parent, i);
         let pj = find(parent, j);
         if pi != pj {
-            parent[pi] = pj;
+            if let Some(slot) = parent.get_mut(pi) {
+                *slot = pj;
+            }
         }
     }
 
     // Connect contours that overlap AND have the same winding
-    for i in 0..n {
-        for j in (i + 1)..n {
-            if windings[i] == windings[j] && bounds[i].intersection(&bounds[j]).is_some() {
+    let contours = || windings.iter().zip(&bounds).enumerate();
+    for (i, (winding_i, bounds_i)) in contours() {
+        for (j, (winding_j, bounds_j)) in contours().skip(i + 1) {
+            if winding_i == winding_j && bounds_i.intersection(bounds_j).is_some() {
                 union(&mut parent, i, j);
             }
         }

@@ -25,7 +25,10 @@ jobs:
         run: bash scripts/download-test-fonts.sh
       - run: cargo check --all-features
       - run: cargo test --all-features
-      - run: cargo clippy --all-features -- -D warnings
+      # --all-targets so the lints cover tests and examples too, not just the
+      # library: without it a `cargo test` build can be full of warnings nobody
+      # sees, and the examples drift out of line with the crate's own rules.
+      - run: cargo clippy --all-features --all-targets -- -D warnings
 
   # `--all-features` alone never exercises a partial build, so a call gated on
   # one feature reaching into another (e.g. GeneratedAtlas::save needing both

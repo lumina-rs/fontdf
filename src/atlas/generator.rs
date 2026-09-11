@@ -234,8 +234,12 @@ impl FontAtlasGenerator {
         // Copy glyph bitmaps to atlas pages
         for (data, rect) in &packed_glyphs {
             if let Some(rect) = rect {
-                let page = &mut pages[rect.page as usize];
-                copy_bitmap_to_atlas(page, &data.bitmap, rect.x, rect.y);
+                // The packer allocated these page indices, so one that is out of
+                // range means the packer and the page list disagree; drop the glyph
+                // rather than take the whole atlas down with it.
+                if let Some(page) = pages.get_mut(rect.page as usize) {
+                    copy_bitmap_to_atlas(page, &data.bitmap, rect.x, rect.y);
+                }
             }
         }
 
@@ -441,6 +445,9 @@ impl GeneratedAtlas {
     ///
     /// Creates `{base_name}.json` and `{base_name}_0.png`, `{base_name}_1.png`, etc.
     ///
+    /// The metadata records each page by file name alone, so the JSON and its
+    /// images can be moved together without rewriting the paths inside.
+    ///
     /// Requires both the `image` and `serde` features, since it writes the pages
     /// *and* the metadata. With `image` alone, use [`save_page`](Self::save_page).
     #[cfg(all(feature = "image", feature = "serde"))]
@@ -448,16 +455,21 @@ impl GeneratedAtlas {
         use image::{ImageBuffer, Luma, Rgb, Rgba};
 
         let base = base_name.as_ref();
-        let base_str = base.to_string_lossy();
+        // Just the last component: `with_file_name` below puts the page back in the
+        // base path's directory. Building the name from the whole path instead would
+        // nest that directory inside itself -- "out/atlas" wrote its pages to
+        // "out/out/atlas_0.png", which does not exist -- except when the path is
+        // absolute, where the join silently discards the directory and it works.
+        let stem = base.file_name().unwrap_or_default().to_string_lossy();
 
         // Save each page
         for (i, page) in self.pages.iter().enumerate() {
-            let image_name = format!("{}_{}.png", base_str, i);
+            let image_name = format!("{}_{}.png", stem, i);
             let image_path = base.with_file_name(&image_name);
 
             // Update metadata with image filename
             if let Some(page_info) = self.metadata.atlas.pages.get_mut(i) {
-                page_info.image = image_name;
+                page_info.image.clone_from(&image_name);
             }
 
             // Save based on channel count

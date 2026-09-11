@@ -51,50 +51,39 @@ pub fn apply_error_correction(bitmap: &mut Bitmap, config: &ErrorCorrectionConfi
     };
     let mut stencil = vec![false; stencil_size];
 
-    // Pass 1: Check orthogonal neighbors (left/right, up/down)
+    // Detection reads the bitmap and writes only the stencil, so the orthogonal
+    // and diagonal neighbours can be tested in one pass over the image.
     for y in 0..height {
         for x in 0..width {
-            let idx = (y * width + x) as usize;
+            let idx = y as usize * width as usize + x as usize;
 
-            // Check right neighbor
-            if x + 1 < width && detect_clash(bitmap, x, y, x + 1, y, config) {
-                stencil[idx] = true;
-            }
+            // Right and bottom neighbours.
+            let orthogonal = (x + 1 < width && detect_clash(bitmap, x, y, x + 1, y, config))
+                || (y + 1 < height && detect_clash(bitmap, x, y, x, y + 1, config));
 
-            // Check bottom neighbor
-            if y + 1 < height && detect_clash(bitmap, x, y, x, y + 1, config) {
-                stencil[idx] = true;
-            }
-        }
-    }
-
-    // Pass 2: Check diagonal neighbors (optional)
-    if config.check_diagonals {
-        for y in 0..height {
-            for x in 0..width {
-                let idx = (y * width + x) as usize;
-
-                // Check bottom-right diagonal
-                if x + 1 < width
+            // Bottom-right and bottom-left diagonals.
+            let diagonal = config.check_diagonals
+                && ((x + 1 < width
                     && y + 1 < height
-                    && detect_clash(bitmap, x, y, x + 1, y + 1, config)
-                {
-                    stencil[idx] = true;
-                }
+                    && detect_clash(bitmap, x, y, x + 1, y + 1, config))
+                    || (x > 0
+                        && y + 1 < height
+                        && detect_clash(bitmap, x, y, x - 1, y + 1, config)));
 
-                // Check bottom-left diagonal
-                if x > 0 && y + 1 < height && detect_clash(bitmap, x, y, x - 1, y + 1, config) {
-                    stencil[idx] = true;
+            if orthogonal || diagonal {
+                if let Some(marked) = stencil.get_mut(idx) {
+                    *marked = true;
                 }
             }
         }
     }
 
-    // Apply corrections to marked pixels
+    // Correction has to wait for the whole stencil: it rewrites pixels that the
+    // clash tests read.
     for y in 0..height {
         for x in 0..width {
-            let idx = (y * width + x) as usize;
-            if stencil[idx] {
+            let idx = y as usize * width as usize + x as usize;
+            if stencil.get(idx) == Some(&true) {
                 apply_median_correction(bitmap, x, y);
             }
         }

@@ -1,3 +1,12 @@
+// Asserting by panic is what a test is for; the library's panic-free lints do not
+// apply to the tests that exercise it.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
 use proptest::prelude::*;
 
 use fontdf::math::segment::{CubicSegment, LineSegment, QuadraticSegment, Segment};

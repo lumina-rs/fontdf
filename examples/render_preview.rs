@@ -9,6 +9,11 @@
 //! cargo run --example render_preview --features "ttf-parser image"
 //! ```
 
+// This example converts distances and channel values into display pixels
+// throughout. The values are already in range and `as` saturates at the bounds,
+// so the cast lints the library keeps for its own arithmetic are noise here.
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
 use std::fs;
 
 use fontdf::core::median_u8;
