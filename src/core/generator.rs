@@ -36,7 +36,7 @@ use super::contour_flattening::coordinate_cross_contour_colors;
 use super::edge_coloring::{color_edges, color_edges_optimized};
 use super::planarizer;
 use crate::error::Result;
-use crate::math::{Point2, Rect, Shape, ShapeIndex, SignedDistance};
+use crate::math::{EdgeSegment, Point2, Rect, Shape, ShapeIndex, SignedDistance};
 
 /// Result of MSDF/SDF generation, containing the bitmap and transform metadata.
 ///
@@ -775,13 +775,30 @@ impl MsdfGenerator {
         point: Point2,
         sign: f32,
     ) -> (f32, f32, f32) {
-        // Find the minimum UNSIGNED distance to edges of each color
-        let mut min_r_abs = f32::INFINITY;
-        let mut min_g_abs = f32::INFINITY;
-        let mut min_b_abs = f32::INFINITY;
+        // Each channel follows the nearest edge that carries its colour. Which
+        // edge that is gets decided on the true distance, exactly as a
+        // single-channel field would; the extension past the endpoints is
+        // applied afterwards, to the winner only. Picking the winner on the
+        // extended distance instead would let a far-away edge whose line happens
+        // to pass nearby capture the channel.
+        let mut best_r: Option<&EdgeSegment> = None;
+        let mut best_g: Option<&EdgeSegment> = None;
+        let mut best_b: Option<&EdgeSegment> = None;
+        let mut min_r = SignedDistance::INFINITE;
+        let mut min_g = SignedDistance::INFINITE;
+        let mut min_b = SignedDistance::INFINITE;
+
+        // The nearest edge of any colour, which is where the geometry says the
+        // outline is. Used only to check the per-edge sign convention against
+        // the shape-level one below.
+        let mut min_any = SignedDistance::INFINITE;
 
         for (contour, contour_index) in shape.contours.iter().zip(&index.contours) {
-            let worst = min_r_abs.max(min_g_abs).max(min_b_abs);
+            let worst = min_r
+                .distance
+                .abs()
+                .max(min_g.distance.abs())
+                .max(min_b.distance.abs());
             if cannot_improve(contour_index.bounds.distance_squared_to_point(point), worst) {
                 continue;
             }
@@ -793,13 +810,13 @@ impl MsdfGenerator {
                 // dead weight once it is farther away than every one of them.
                 let mut limit = 0.0f32;
                 if color.red {
-                    limit = limit.max(min_r_abs);
+                    limit = limit.max(min_r.distance.abs());
                 }
                 if color.green {
-                    limit = limit.max(min_g_abs);
+                    limit = limit.max(min_g.distance.abs());
                 }
                 if color.blue {
-                    limit = limit.max(min_b_abs);
+                    limit = limit.max(min_b.distance.abs());
                 }
                 if limit == 0.0
                     || cannot_improve(edge_bounds.distance_squared_to_point(point), limit)
@@ -808,22 +825,52 @@ impl MsdfGenerator {
                 }
 
                 let dist = edge.signed_distance(point);
-                let abs_dist = dist.distance.abs();
+                min_any = min_any.select_closer(dist);
 
-                if color.red && abs_dist < min_r_abs {
-                    min_r_abs = abs_dist;
+                // The comparison breaks a tie on orthogonality, which is what
+                // decides between the two edges meeting at a corner when a point
+                // is equidistant from both -- the case this whole function exists
+                // to get right.
+                if color.red && dist < min_r {
+                    min_r = dist;
+                    best_r = Some(edge);
                 }
-                if color.green && abs_dist < min_g_abs {
-                    min_g_abs = abs_dist;
+                if color.green && dist < min_g {
+                    min_g = dist;
+                    best_g = Some(edge);
                 }
-                if color.blue && abs_dist < min_b_abs {
-                    min_b_abs = abs_dist;
+                if color.blue && dist < min_b {
+                    min_b = dist;
+                    best_b = Some(edge);
                 }
             }
         }
 
-        // Apply the shape-level sign to get proper signed distances
-        (sign * min_r_abs, sign * min_g_abs, sign * min_b_abs)
+        // Edges sign a point inside the outline negative; the field is written
+        // with inside positive, so the per-edge value is negated on the way out.
+        let channel = |edge: Option<&EdgeSegment>, fallback: &SignedDistance| -> f32 {
+            match edge {
+                Some(edge) => -edge.pseudo_distance(point).distance,
+                None => sign * fallback.distance.abs(),
+            }
+        };
+
+        let (r, g, b) = (
+            channel(best_r, &min_r),
+            channel(best_g, &min_g),
+            channel(best_b, &min_b),
+        );
+
+        // Overlapping contours can leave an edge signing a point the opposite way
+        // to the non-zero winding test the caller used, and that test is the
+        // authority. Flipping all three together keeps the median consistent with
+        // the true SDF instead of letting one channel dissent.
+        let implied = -min_any.distance;
+        if implied != 0.0 && implied.is_finite() && implied.signum() != sign.signum() {
+            (-r, -g, -b)
+        } else {
+            (r, g, b)
+        }
     }
 }
 

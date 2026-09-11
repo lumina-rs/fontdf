@@ -96,6 +96,14 @@ impl EdgeSegment {
         self.as_segment().signed_distance(point)
     }
 
+    /// Signed distance to this edge's tangent lines, extended past its ends.
+    ///
+    /// See [`Segment::pseudo_distance`]; this is what a multi-channel field
+    /// samples so that a corner survives reconstruction.
+    pub fn pseudo_distance(&self, point: Point2) -> SignedDistance {
+        self.as_segment().pseudo_distance(point)
+    }
+
     /// Get the direction at a parameter
     pub fn direction(&self, t: f32) -> Vec2 {
         self.as_segment().direction(t)

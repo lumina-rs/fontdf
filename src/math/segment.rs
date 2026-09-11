@@ -114,6 +114,63 @@ pub trait Segment {
     /// Compute the signed distance from a point to this segment.
     fn signed_distance(&self, point: Point2) -> SignedDistance;
 
+    /// Signed distance to this segment's tangent lines, extended past its ends.
+    ///
+    /// This is what makes a multi-channel field multi-channel. Two edges meeting
+    /// at a corner are assigned different colours; a point in the corner's
+    /// shadow is nearest to the shared vertex, so [`signed_distance`] returns
+    /// the same value for both edges, every channel agrees, and the median a
+    /// shader takes is exactly the plain signed distance -- a rounded corner,
+    /// with the three channels bought and paid for but doing nothing.
+    ///
+    /// Extending each edge to infinity past its endpoints separates them: each
+    /// channel sees its own edge's line, the channels disagree in the corner's
+    /// neighbourhood, and their median reconstructs the sharp intersection.
+    ///
+    /// The substitution only applies where the point falls beyond an endpoint
+    /// *along the tangent there*, and only when it does not move the edge
+    /// further away, so interiors and smooth stretches are untouched.
+    ///
+    /// [`signed_distance`]: Segment::signed_distance
+    fn pseudo_distance(&self, point: Point2) -> SignedDistance {
+        let true_distance = self.signed_distance(point);
+
+        // Signed perpendicular distance to the line through `origin` along
+        // `dir`, in the convention `signed_distance` uses: a positive cross
+        // product puts the point left of the direction, which is the negative
+        // side. `dir` is normalised, so the cross product is already a distance.
+        let perpendicular = |origin: Point2, dir: Vec2| -> Option<f32> {
+            if dir == Vec2::ZERO {
+                return None;
+            }
+            let aq = point - origin;
+            Some(-(dir.x * aq.y - dir.y * aq.x))
+        };
+
+        // Past exactly one end, or neither -- the tangent tests are mutually
+        // exclusive for any sane segment.
+        let start_dir = self.direction(0.0).normalize_or_zero();
+        let end_dir = self.direction(1.0).normalize_or_zero();
+        let candidate = if (point - self.start()).dot(start_dir) < 0.0 {
+            perpendicular(self.start(), start_dir)
+        } else if (point - self.end()).dot(end_dir) > 0.0 {
+            perpendicular(self.end(), end_dir)
+        } else {
+            None
+        };
+
+        match candidate {
+            // Never let the extension pull an edge closer than it really is:
+            // that would invent coverage where the outline has none.
+            Some(pseudo) if pseudo.abs() <= true_distance.distance.abs() => {
+                // The orthogonality tie-break is meaningless for a projection
+                // onto an extension; zero marks it as fully orthogonal.
+                SignedDistance::new(pseudo, 0.0)
+            }
+            _ => true_distance,
+        }
+    }
+
     /// Get the start point of the segment.
     fn start(&self) -> Point2;
 

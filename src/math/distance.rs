@@ -83,7 +83,7 @@ impl SignedDistance {
     ///
     /// Returns the "closer" distance, which for MSDF purposes means:
     /// - If absolute distances differ significantly, use the smaller one
-    /// - If absolute distances are similar, use the pseudo-distance (dot) as tie-breaker
+    /// - If absolute distances are similar, prefer the more orthogonal edge
     pub fn select_closer(self, other: Self) -> Self {
         if self < other { self } else { other }
     }
@@ -99,12 +99,17 @@ impl SignedDistance {
             return abs_self.partial_cmp(&abs_other).unwrap_or(Ordering::Equal);
         }
 
-        // Distances are similar - use dot product as tie-breaker
-        // Higher dot = more perpendicular = better distance estimate
-        other
-            .dot
+        // Distances are similar, which is what happens at a corner: the two
+        // edges meeting there are both nearest at the shared vertex. `dot` is
+        // |cos| between the edge's direction and the vector to the point, so
+        // *lower* is more orthogonal, and the more orthogonal edge is the one
+        // whose extension past the vertex describes the outline -- the other is
+        // pointing away from the point. Preferring the higher one instead picks
+        // the edge that runs alongside the point, and a multi-channel field then
+        // reconstructs a spur off the corner rather than the corner.
+        self.dot
             .abs()
-            .partial_cmp(&self.dot.abs())
+            .partial_cmp(&other.dot.abs())
             .unwrap_or(Ordering::Equal)
     }
 }
@@ -138,10 +143,21 @@ mod tests {
 
     #[test]
     fn test_signed_distance_dot_tiebreaker() {
-        let a = SignedDistance::new(1.0, 0.9);
-        let b = SignedDistance::new(1.0, 0.1);
-        // b has lower dot (less perpendicular), so a should be "less" (better)
-        assert!(a < b);
+        // `dot` is |cos| between the edge's direction and the vector to the
+        // point: 0 means the point sits square off the edge, 1 means the edge
+        // points straight at it. Equidistant edges are the two meeting at a
+        // corner, and the one to believe is the orthogonal one -- the other
+        // merely runs past the point on its way somewhere else.
+        let orthogonal = SignedDistance::new(1.0, 0.1);
+        let glancing = SignedDistance::new(1.0, 0.9);
+        assert!(orthogonal < glancing);
+        assert_eq!(orthogonal.select_closer(glancing), orthogonal);
+
+        // Only a tie hands over to `dot`; a clearly nearer edge wins outright
+        // however badly aligned it is.
+        let near_but_glancing = SignedDistance::new(1.0, 0.99);
+        let far_but_square = SignedDistance::new(2.0, 0.0);
+        assert!(near_but_glancing < far_but_square);
     }
 
     #[test]
