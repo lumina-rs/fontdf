@@ -160,12 +160,56 @@ impl Shape {
         for contour in &self.contours {
             for edge in &contour.edges {
                 // Cast ray to the right and count directed crossings
-                winding_number += count_ray_crossings_directed(point, edge);
+                winding_number += count_ray_crossings_directed(point, edge, edge.bounds());
             }
         }
 
+        self.resolve_fill(winding_number)
+    }
+
+    /// [`contains_point`](Self::contains_point) against a prebuilt [`ShapeIndex`].
+    ///
+    /// Identical in result, but the bounding boxes that reject most edges come from
+    /// the index instead of being recomputed per call — for a curve that means
+    /// re-solving its extrema, which is most of the cost of a rejected edge. A whole
+    /// contour is skipped when its own bounds cannot produce a crossing.
+    ///
+    /// The index also carries the flattened edges the test walks, so nothing is
+    /// re-sampled per pixel; the answer is the same because the flattening is the same.
+    ///
+    /// Geometry comes entirely from `index`, and only [`inverse_fill`](Self::inverse_fill)
+    /// comes from `self`, so an index built from a different shape answers about that
+    /// other shape rather than this one.
+    pub fn contains_point_indexed(&self, point: Point2, index: &ShapeIndex) -> bool {
+        let mut winding_number = 0i32;
+
+        for contour_index in &index.contours {
+            if !crosses_ray(point, contour_index.bounds) {
+                continue;
+            }
+
+            let flattened = contour_index.polyline.chunks_exact(RAY_SAMPLES + 1);
+            for (bounds, polyline) in contour_index.edges.iter().zip(flattened) {
+                if !crosses_ray(point, *bounds) {
+                    continue;
+                }
+                winding_number += count_polyline_crossings(point, polyline);
+            }
+        }
+
+        self.resolve_fill(winding_number)
+    }
+
+    /// Apply the non-zero winding rule and the shape's fill inversion.
+    #[inline]
+    fn resolve_fill(&self, winding_number: i32) -> bool {
         let inside = winding_number != 0;
         if self.inverse_fill { !inside } else { inside }
+    }
+
+    /// Build a reusable [`ShapeIndex`] for this shape.
+    pub fn index(&self) -> ShapeIndex {
+        ShapeIndex::new(self)
     }
 
     /// Validate that the shape is well-formed.
@@ -217,6 +261,112 @@ impl Shape {
     }
 }
 
+/// Cached bounding boxes for every edge of a shape, and for each contour as a whole.
+///
+/// Distance field generation asks the same shape about thousands of pixels, and for
+/// each one it would otherwise visit every edge: a full `signed_distance` for a curve
+/// is 33 (quadratic) or 65 (cubic) samples plus Newton refinement, and a winding test
+/// re-solves the curve's extrema to get its bounds. Nearly all of those edges are far
+/// from the pixel in question. A curve never leaves its bounding box, so the distance
+/// from the pixel to the box is a lower bound on the distance to the edge, and an edge
+/// whose box cannot meet the ray cannot cross it.
+///
+/// Build one per shape with [`Shape::index`] and pass it to
+/// [`Shape::contains_point_indexed`]. The index caches geometry only, so it is invalid
+/// once the shape's points move; rebuild it after editing the shape.
+#[derive(Debug, Clone)]
+pub struct ShapeIndex {
+    pub(crate) contours: Vec<ContourIndex>,
+}
+
+/// The bounding box half of [`ShapeIndex`] for a single contour.
+#[derive(Debug, Clone)]
+pub(crate) struct ContourIndex {
+    /// Bounds of the whole contour, for rejecting it in one test.
+    pub(crate) bounds: Rect,
+    /// Bounds of each edge, in the contour's own edge order.
+    pub(crate) edges: Vec<Rect>,
+    /// Every edge flattened for the winding test, `RAY_SAMPLES + 1` points each,
+    /// concatenated in edge order.
+    polyline: Vec<Point2>,
+}
+
+impl ShapeIndex {
+    /// Compute the bounding boxes of `shape`.
+    pub fn new(shape: &Shape) -> Self {
+        let contours = shape
+            .contours
+            .iter()
+            .map(|contour| {
+                let edges: Vec<Rect> = contour.edges.iter().map(|edge| edge.bounds()).collect();
+                let bounds = edges.iter().fold(Rect::EMPTY, |acc, edge| acc.union(edge));
+
+                let mut polyline = Vec::with_capacity(contour.edges.len() * (RAY_SAMPLES + 1));
+                for edge in &contour.edges {
+                    flatten_for_ray(edge, &mut polyline);
+                }
+
+                ContourIndex {
+                    bounds,
+                    edges,
+                    polyline,
+                }
+            })
+            .collect();
+
+        Self { contours }
+    }
+}
+
+/// Could a ray cast to the right from `point` cross something bounded by `bounds`?
+///
+/// A crossing needs `point.y` inside the bounds' y-range, and needs the crossing to be
+/// to the right of `point.x`, which puts it left of `bounds.max.x`. Rejecting on the
+/// bounds is therefore exact rather than approximate: nothing that would have been
+/// counted is discarded.
+#[inline]
+fn crosses_ray(point: Point2, bounds: Rect) -> bool {
+    !(bounds.max.x < point.x || bounds.min.y > point.y || bounds.max.y < point.y)
+}
+
+/// Number of straight segments each edge is flattened into for the winding test.
+///
+/// Changing this changes which side of an edge a near-tangent pixel lands on, and so
+/// changes generated output. `ShapeIndex` caches the flattening, so the two winding
+/// paths must agree on it.
+const RAY_SAMPLES: usize = 16;
+
+/// Flatten one edge into the polyline the winding test uses: `RAY_SAMPLES + 1` points
+/// at evenly spaced parameters, appended to `out`.
+fn flatten_for_ray(edge: &super::contour::EdgeSegment, out: &mut Vec<Point2>) {
+    for i in 0..=RAY_SAMPLES {
+        out.push(edge.sample(i as f32 / RAY_SAMPLES as f32));
+    }
+}
+
+/// Directed crossing of the rightward ray from `point` by the segment `p0`-`p1`.
+///
+/// Returns +1 when the segment crosses upward (y increasing), -1 downward, and 0 when
+/// it does not cross to the right of the point. Summing this over a closed path gives
+/// the winding number.
+#[inline]
+fn ray_crossing(point: Point2, p0: Point2, p1: Point2) -> i32 {
+    // Crossing going up (p0.y <= point.y < p1.y): +1
+    // Crossing going down (p1.y <= point.y < p0.y): -1
+    let direction = if p0.y <= point.y && p1.y > point.y {
+        1
+    } else if p1.y <= point.y && p0.y > point.y {
+        -1
+    } else {
+        return 0;
+    };
+
+    // Only crossings to the right of the point count.
+    let t = (point.y - p0.y) / (p1.y - p0.y);
+    let x_intersect = p0.x + t * (p1.x - p0.x);
+    if x_intersect > point.x { direction } else { 0 }
+}
+
 /// Count directed ray crossings from a point through an edge (for winding number calculation).
 ///
 /// Uses the non-zero winding rule:
@@ -225,45 +375,38 @@ impl Shape {
 ///
 /// This correctly handles overlapping filled contours where multiple CW contours
 /// overlap spatially (common in component-composed fonts like San Francisco).
-fn count_ray_crossings_directed(point: Point2, edge: &super::contour::EdgeSegment) -> i32 {
+fn count_ray_crossings_directed(
+    point: Point2,
+    edge: &super::contour::EdgeSegment,
+    bounds: Rect,
+) -> i32 {
     // We cast a ray to the right (+x direction) from the point
     // and count directed crossings with the edge
 
-    let bounds = edge.bounds();
-
     // Quick rejection: if edge is entirely to the left or above/below the point
-    if bounds.max.x < point.x || bounds.min.y > point.y || bounds.max.y < point.y {
+    if !crosses_ray(point, bounds) {
         return 0;
     }
 
     // Sample the edge and count directed crossings
     let mut winding = 0i32;
-    const SAMPLES: usize = 16;
 
-    for i in 0..SAMPLES {
-        let t0 = i as f32 / SAMPLES as f32;
-        let t1 = (i + 1) as f32 / SAMPLES as f32;
-        let p0 = edge.sample(t0);
-        let p1 = edge.sample(t1);
+    for i in 0..RAY_SAMPLES {
+        let t0 = i as f32 / RAY_SAMPLES as f32;
+        let t1 = (i + 1) as f32 / RAY_SAMPLES as f32;
+        winding += ray_crossing(point, edge.sample(t0), edge.sample(t1));
+    }
 
-        // Check if this segment crosses the horizontal ray
-        // Crossing going up (p0.y <= point.y < p1.y): add +1
-        // Crossing going down (p1.y <= point.y < p0.y): add -1
-        if p0.y <= point.y && p1.y > point.y {
-            // Upward crossing - compute x-coordinate of intersection
-            let t = (point.y - p0.y) / (p1.y - p0.y);
-            let x_intersect = p0.x + t * (p1.x - p0.x);
-            if x_intersect > point.x {
-                winding += 1;
-            }
-        } else if p1.y <= point.y && p0.y > point.y {
-            // Downward crossing
-            let t = (point.y - p0.y) / (p1.y - p0.y);
-            let x_intersect = p0.x + t * (p1.x - p0.x);
-            if x_intersect > point.x {
-                winding -= 1;
-            }
-        }
+    winding
+}
+
+/// [`count_ray_crossings_directed`] over an edge already flattened by
+/// [`flatten_for_ray`], which is the same polyline it would have sampled.
+fn count_polyline_crossings(point: Point2, polyline: &[Point2]) -> i32 {
+    let mut winding = 0i32;
+
+    for (p0, p1) in polyline.iter().zip(polyline.iter().skip(1)) {
+        winding += ray_crossing(point, *p0, *p1);
     }
 
     winding
@@ -424,6 +567,82 @@ mod tests {
         shape.add_contour(c1);
         shape.add_contour(c2);
         shape
+    }
+
+    /// A shape whose edges are curves, so the index has to flatten something.
+    fn make_curved_shape() -> Shape {
+        let mut c = Contour::new();
+        c.add_quadratic(
+            Point2::new(0.0, 0.0),
+            Point2::new(5.0, 12.0),
+            Point2::new(10.0, 0.0),
+        );
+        c.add_cubic(
+            Point2::new(10.0, 0.0),
+            Point2::new(14.0, -6.0),
+            Point2::new(2.0, -8.0),
+            Point2::new(0.0, 0.0),
+        );
+
+        let mut shape = Shape::new();
+        shape.add_contour(c);
+        shape
+    }
+
+    /// Every point on a grid covering `area`, plus the grid lines themselves, which is
+    /// where a containment test is most likely to disagree with itself.
+    fn probe_grid(area: Rect, steps: usize) -> Vec<Point2> {
+        let mut points = Vec::new();
+        for i in 0..=steps {
+            for j in 0..=steps {
+                points.push(Point2::new(
+                    area.min.x + area.width() * i as f32 / steps as f32,
+                    area.min.y + area.height() * j as f32 / steps as f32,
+                ));
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn test_contains_point_indexed_matches_unindexed() {
+        let cases = [
+            ("square", make_square_shape()),
+            ("donut", make_donut_shape()),
+            ("overlapping", make_overlapping_cw_shape()),
+            ("curved", make_curved_shape()),
+        ];
+
+        for (name, shape) in cases {
+            let index = shape.index();
+            let probe_area = shape.bounds().expand(3.0);
+
+            for point in probe_grid(probe_area, 40) {
+                assert_eq!(
+                    shape.contains_point_indexed(point, &index),
+                    shape.contains_point(point),
+                    "{name} disagreed at {point:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_contains_point_indexed_honours_inverse_fill() {
+        let mut shape = make_square_shape();
+        shape.inverse_fill = true;
+        let index = shape.index();
+
+        let inside = Point2::new(5.0, 5.0);
+        assert!(!shape.contains_point_indexed(inside, &index));
+        assert!(shape.contains_point_indexed(Point2::new(50.0, 50.0), &index));
+    }
+
+    #[test]
+    fn test_index_of_empty_shape_rejects_everything() {
+        let shape = Shape::new();
+        let index = shape.index();
+        assert!(!shape.contains_point_indexed(Point2::new(0.0, 0.0), &index));
     }
 
     #[test]

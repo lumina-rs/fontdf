@@ -83,6 +83,19 @@ impl Rect {
             && point.y <= self.max.y
     }
 
+    /// Squared distance from a point to the nearest part of the rectangle.
+    ///
+    /// Returns `0.0` when the point is inside. Because a curve never leaves its
+    /// bounding box, this is a lower bound on the squared distance from the point
+    /// to anything the rectangle bounds, which lets the distance field loops skip
+    /// edges that cannot be the closest one without evaluating them.
+    #[inline]
+    pub fn distance_squared_to_point(&self, point: Point2) -> f32 {
+        let dx = (self.min.x - point.x).max(point.x - self.max.x).max(0.0);
+        let dy = (self.min.y - point.y).max(point.y - self.max.y).max(0.0);
+        dx * dx + dy * dy
+    }
+
     /// Expand the rectangle to include a point
     #[inline]
     pub fn expand_to_include(&mut self, point: Point2) {
@@ -138,6 +151,48 @@ impl Default for Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_distance_squared_to_point_inside_is_zero() {
+        let r = Rect::from_pos_size(0.0, 0.0, 10.0, 10.0);
+        assert_eq!(r.distance_squared_to_point(Point2::new(5.0, 5.0)), 0.0);
+        // The boundary counts as inside.
+        assert_eq!(r.distance_squared_to_point(Point2::new(0.0, 7.0)), 0.0);
+        assert_eq!(r.distance_squared_to_point(Point2::new(10.0, 10.0)), 0.0);
+    }
+
+    #[test]
+    fn test_distance_squared_to_point_outside() {
+        let r = Rect::from_pos_size(0.0, 0.0, 10.0, 10.0);
+        // Straight out from an edge: only that axis contributes.
+        assert!((r.distance_squared_to_point(Point2::new(13.0, 4.0)) - 9.0).abs() < 1e-4);
+        assert!((r.distance_squared_to_point(Point2::new(4.0, -2.0)) - 4.0).abs() < 1e-4);
+        // Off a corner: both axes contribute.
+        assert!((r.distance_squared_to_point(Point2::new(13.0, 14.0)) - 25.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_distance_squared_to_point_bounds_the_contents() {
+        // The pruning in the generator is only sound if this never exceeds the
+        // distance to a point the rectangle actually contains.
+        let r = Rect::from_pos_size(-3.0, 1.0, 6.0, 4.0);
+        let probe = Point2::new(20.0, -11.0);
+        let bound = r.distance_squared_to_point(probe);
+
+        for i in 0..=10 {
+            for j in 0..=10 {
+                let inside = Point2::new(
+                    r.min.x + r.width() * i as f32 / 10.0,
+                    r.min.y + r.height() * j as f32 / 10.0,
+                );
+                let actual = (probe - inside).length_squared();
+                assert!(
+                    bound <= actual + 1e-3,
+                    "bound {bound} exceeded actual {actual} at {inside:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_rect_size() {

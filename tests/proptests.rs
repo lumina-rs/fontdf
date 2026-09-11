@@ -277,6 +277,66 @@ proptest! {
         }
     }
 
+    #[test]
+    fn indexed_containment_matches_unindexed(
+        x in -50.0f32..50.0, y in -50.0f32..50.0,
+        size in 2.0f32..60.0,
+        // A second contour that may miss, touch, overlap or sit inside the first.
+        ox in -60.0f32..60.0, oy in -60.0f32..60.0,
+        osize in 1.0f32..40.0,
+        // A control point pulling one edge into a curve, so the index has to
+        // flatten something rather than just copy line endpoints.
+        bulge in -30.0f32..30.0,
+        px in -80.0f32..80.0, py in -80.0f32..80.0,
+    ) {
+        let mut shape = Shape::new();
+        shape.add_contour(square_contour(x, y, size));
+
+        let mut curved = Contour::new();
+        curved.add_quadratic(
+            Point2::new(ox, oy),
+            Point2::new(ox + osize / 2.0, oy + bulge),
+            Point2::new(ox + osize, oy),
+        );
+        curved.add_line(Point2::new(ox + osize, oy), Point2::new(ox, oy));
+        shape.add_contour(curved);
+        shape.normalize_winding();
+
+        let index = shape.index();
+        let point = Point2::new(px, py);
+
+        // The index is an optimisation, never a second opinion.
+        prop_assert_eq!(
+            shape.contains_point_indexed(point, &index),
+            shape.contains_point(point),
+            "indexed containment disagreed at ({}, {})", px, py
+        );
+    }
+
+    #[test]
+    fn rect_distance_squared_bounds_contained_points(
+        x in -50.0f32..50.0, y in -50.0f32..50.0,
+        w in 0.1f32..80.0, h in 0.1f32..80.0,
+        px in -200.0f32..200.0, py in -200.0f32..200.0,
+        u in 0.0f32..1.0, v in 0.0f32..1.0,
+    ) {
+        // Distance-field pruning treats this as a lower bound on the distance to
+        // anything the rectangle contains; if it ever exceeds one, an edge that
+        // should have won gets skipped.
+        let rect = Rect::from_pos_size(x, y, w, h);
+        let probe = Point2::new(px, py);
+        let contained = Point2::new(x + w * u, y + h * v);
+
+        let bound = rect.distance_squared_to_point(probe);
+        let actual = (probe - contained).length_squared();
+
+        prop_assert!(
+            bound <= actual * (1.0 + 1e-4) + 1e-3,
+            "bound {} exceeded actual {} for point ({}, {})",
+            bound, actual, contained.x, contained.y
+        );
+    }
+
     // --- SignedDistance property tests ---
 
     #[test]

@@ -14,7 +14,7 @@ Run the download script:
 
 ### TTF (TrueType outlines - quadratic Bézier curves)
 - **JetBrains Mono** - Monospace font with sharp corners, good test case
-- **Inter** - Popular UI font
+- **Inter** - Popular UI font, as the variable font `InterVariable.ttf` (upstream no longer ships static instances here)
 
 ### OTF with CFF outlines (PostScript/cubic Bézier curves)
 These are important for macOS system font compatibility:
@@ -26,7 +26,7 @@ These are important for macOS system font compatibility:
 
 TTF fonts:
 - https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf
-- https://github.com/rsms/inter/raw/master/docs/font-files/Inter-Regular.ttf
+- https://github.com/rsms/inter/raw/master/docs/font-files/InterVariable.ttf
 
 OTF/CFF fonts:
 - https://github.com/adobe-fonts/source-code-pro/raw/release/OTF/SourceCodePro-Regular.otf

@@ -20,4 +20,4 @@ pub use distance::SignedDistance;
 pub use point::Point2;
 pub use rect::Rect;
 pub use segment::{CubicSegment, EdgeColor, LineSegment, QuadraticSegment, Segment};
-pub use shape::{Shape, ShapeError};
+pub use shape::{Shape, ShapeError, ShapeIndex};

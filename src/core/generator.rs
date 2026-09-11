@@ -36,7 +36,7 @@ use super::contour_flattening::coordinate_cross_contour_colors;
 use super::edge_coloring::{color_edges, color_edges_optimized};
 use super::planarizer;
 use crate::error::Result;
-use crate::math::{Point2, Rect, Shape};
+use crate::math::{Point2, Rect, Shape, ShapeIndex, SignedDistance};
 
 /// Result of MSDF/SDF generation, containing the bitmap and transform metadata.
 ///
@@ -470,6 +470,7 @@ impl MsdfGenerator {
     fn generate_glyph_sdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
         let height = bitmap.height();
         let width = bitmap.width();
+        let index = shape.index();
 
         for y in 0..height {
             for x in 0..width {
@@ -481,17 +482,10 @@ impl MsdfGenerator {
                 let point = Point2::new(px, py);
 
                 // Compute minimum unsigned distance to any edge
-                let mut min_abs_dist = f32::INFINITY;
-                for contour in &shape.contours {
-                    let dist = contour.signed_distance(point);
-                    let abs_dist = dist.distance.abs();
-                    if abs_dist < min_abs_dist {
-                        min_abs_dist = abs_dist;
-                    }
-                }
+                let min_abs_dist = min_abs_distance(shape, &index, point);
 
                 // Determine sign using point-in-polygon test
-                let inside = shape.contains_point(point);
+                let inside = shape.contains_point_indexed(point, &index);
                 let sign = if inside { 1.0 } else { -1.0 };
 
                 // Scale distance to pixel units and encode
@@ -506,6 +500,7 @@ impl MsdfGenerator {
     fn generate_glyph_msdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
         let height = bitmap.height();
         let width = bitmap.width();
+        let index = shape.index();
 
         for y in 0..height {
             for x in 0..width {
@@ -514,7 +509,9 @@ impl MsdfGenerator {
                 let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
                 let point = Point2::new(px, py);
 
-                let (r, g, b) = self.compute_channel_distances(shape, point);
+                let inside = shape.contains_point_indexed(point, &index);
+                let sign = if inside { 1.0 } else { -1.0 };
+                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
 
                 let r_encoded = Bitmap::encode_distance(r * transform.scale, transform.range);
                 let g_encoded = Bitmap::encode_distance(g * transform.scale, transform.range);
@@ -531,6 +528,7 @@ impl MsdfGenerator {
     fn generate_glyph_mtsdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
         let height = bitmap.height();
         let width = bitmap.width();
+        let index = shape.index();
 
         for y in 0..height {
             for x in 0..width {
@@ -539,18 +537,15 @@ impl MsdfGenerator {
                 let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
                 let point = Point2::new(px, py);
 
-                let (r, g, b) = self.compute_channel_distances(shape, point);
+                // One point-in-polygon test serves both the channel distances and the
+                // true SDF; the sign is a property of the pixel, not of the channel.
+                let inside = shape.contains_point_indexed(point, &index);
+                let sign = if inside { 1.0 } else { -1.0 };
+
+                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
 
                 // Compute true SDF for alpha channel
-                let mut min_abs_dist = f32::INFINITY;
-                for contour in &shape.contours {
-                    let dist = contour.signed_distance(point);
-                    let abs_dist = dist.distance.abs();
-                    if abs_dist < min_abs_dist {
-                        min_abs_dist = abs_dist;
-                    }
-                }
-                let inside = shape.contains_point(point);
+                let min_abs_dist = min_abs_distance(shape, &index, point);
                 let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
 
                 // Apply error correction: if the multi-channel median differs significantly
@@ -639,6 +634,7 @@ impl MsdfGenerator {
         translate_y: f32,
     ) {
         let inv_scale = 1.0 / scale;
+        let index = shape.index();
 
         for y in 0..config.height {
             for x in 0..config.width {
@@ -658,18 +654,11 @@ impl MsdfGenerator {
                 let point = Point2::new(px, py);
 
                 // Compute minimum unsigned distance to any edge
-                let mut min_abs_dist = f32::INFINITY;
-                for contour in &shape.contours {
-                    let dist = contour.signed_distance(point);
-                    let abs_dist = dist.distance.abs();
-                    if abs_dist < min_abs_dist {
-                        min_abs_dist = abs_dist;
-                    }
-                }
+                let min_abs_dist = min_abs_distance(shape, &index, point);
 
                 // Determine sign using point-in-polygon test (handles holes correctly)
                 // Standard MSDF convention: positive = inside, negative = outside
-                let inside = shape.contains_point(point);
+                let inside = shape.contains_point_indexed(point, &index);
                 let sign = if inside { 1.0 } else { -1.0 };
 
                 // Scale distance to pixel units and encode
@@ -691,6 +680,7 @@ impl MsdfGenerator {
         translate_y: f32,
     ) {
         let inv_scale = 1.0 / scale;
+        let index = shape.index();
 
         for y in 0..config.height {
             for x in 0..config.width {
@@ -702,7 +692,9 @@ impl MsdfGenerator {
                 let point = Point2::new(px, py);
 
                 // Compute signed distance for each color channel
-                let (r, g, b) = self.compute_channel_distances(shape, point);
+                let inside = shape.contains_point_indexed(point, &index);
+                let sign = if inside { 1.0 } else { -1.0 };
+                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
 
                 // Scale to pixel units and encode
                 let r_encoded = Bitmap::encode_distance(r * scale, config.range);
@@ -727,6 +719,7 @@ impl MsdfGenerator {
         translate_y: f32,
     ) {
         let inv_scale = 1.0 / scale;
+        let index = shape.index();
 
         for y in 0..config.height {
             for x in 0..config.width {
@@ -737,20 +730,17 @@ impl MsdfGenerator {
                 let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
                 let point = Point2::new(px, py);
 
+                // One point-in-polygon test serves both the channel distances and the
+                // true SDF; the sign is a property of the pixel, not of the channel.
+                let inside = shape.contains_point_indexed(point, &index);
+                let sign = if inside { 1.0 } else { -1.0 };
+
                 // Compute signed distance for each color channel
-                let (r, g, b) = self.compute_channel_distances(shape, point);
+                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
 
                 // Compute true SDF (minimum unsigned distance, then apply sign from contains_point)
                 // This correctly handles shapes with holes using the non-zero winding fill rule
-                let mut min_abs_dist = f32::INFINITY;
-                for contour in &shape.contours {
-                    let dist = contour.signed_distance(point);
-                    let abs_dist = dist.distance.abs();
-                    if abs_dist < min_abs_dist {
-                        min_abs_dist = abs_dist;
-                    }
-                }
-                let inside = shape.contains_point(point);
+                let min_abs_dist = min_abs_distance(shape, &index, point);
                 let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
 
                 // Apply error correction to fix artifacts at sharp inner corners
@@ -778,23 +768,47 @@ impl MsdfGenerator {
     /// Sign convention (standard MSDF):
     /// - Positive distance = inside the shape
     /// - Negative distance = outside the shape
-    fn compute_channel_distances(&self, shape: &Shape, point: Point2) -> (f32, f32, f32) {
-        // First, determine if the point is inside or outside the shape.
-        // This gives us the correct sign for all channels.
-        // Standard MSDF convention: positive = inside, negative = outside.
-        let inside = shape.contains_point(point);
-        let sign = if inside { 1.0 } else { -1.0 };
-
+    fn compute_channel_distances(
+        &self,
+        shape: &Shape,
+        index: &ShapeIndex,
+        point: Point2,
+        sign: f32,
+    ) -> (f32, f32, f32) {
         // Find the minimum UNSIGNED distance to edges of each color
         let mut min_r_abs = f32::INFINITY;
         let mut min_g_abs = f32::INFINITY;
         let mut min_b_abs = f32::INFINITY;
 
-        for contour in &shape.contours {
-            for edge in &contour.edges {
+        for (contour, contour_index) in shape.contours.iter().zip(&index.contours) {
+            let worst = min_r_abs.max(min_g_abs).max(min_b_abs);
+            if cannot_improve(contour_index.bounds.distance_squared_to_point(point), worst) {
+                continue;
+            }
+
+            for (edge, edge_bounds) in contour.edges.iter().zip(&contour_index.edges) {
+                let color = edge.color();
+
+                // An edge can only lower the channels it is assigned to, so it is
+                // dead weight once it is farther away than every one of them.
+                let mut limit = 0.0f32;
+                if color.red {
+                    limit = limit.max(min_r_abs);
+                }
+                if color.green {
+                    limit = limit.max(min_g_abs);
+                }
+                if color.blue {
+                    limit = limit.max(min_b_abs);
+                }
+                if limit == 0.0
+                    || cannot_improve(edge_bounds.distance_squared_to_point(point), limit)
+                {
+                    continue;
+                }
+
                 let dist = edge.signed_distance(point);
                 let abs_dist = dist.distance.abs();
-                let color = edge.color();
 
                 if color.red && abs_dist < min_r_abs {
                     min_r_abs = abs_dist;
@@ -811,6 +825,57 @@ impl MsdfGenerator {
         // Apply the shape-level sign to get proper signed distances
         (sign * min_r_abs, sign * min_g_abs, sign * min_b_abs)
     }
+}
+
+/// Can an edge at squared lower-bound distance `bound_sq` beat a best-so-far of `best`?
+///
+/// `SignedDistance::compare_with_tolerance` treats two distances as tied when they are
+/// within `1e-6`, and breaks the tie on the pseudo-distance, so a candidate merely
+/// larger than `best` can still displace it. Skipping is therefore only safe beyond
+/// that tolerance, and the margin is relative as well as absolute because the shape may
+/// be in em units or in font units, where `1e-6` is below the float precision of the
+/// coordinates themselves.
+#[inline]
+fn cannot_improve(bound_sq: f32, best: f32) -> bool {
+    if !best.is_finite() {
+        return false;
+    }
+    let limit = best + best * 1e-6 + 1e-6;
+    bound_sq > limit * limit
+}
+
+/// Minimum unsigned distance from `point` to any contour of the shape.
+///
+/// Equivalent to taking `Contour::signed_distance` for every contour and keeping the
+/// smallest absolute value, which is what the unpruned loops did; the per-contour
+/// `select_closer` chain is reproduced edge by edge so that the pseudo-distance
+/// tie-breaking still picks the same edge.
+fn min_abs_distance(shape: &Shape, index: &ShapeIndex, point: Point2) -> f32 {
+    let mut best = f32::INFINITY;
+
+    for (contour, contour_index) in shape.contours.iter().zip(&index.contours) {
+        if cannot_improve(contour_index.bounds.distance_squared_to_point(point), best) {
+            continue;
+        }
+
+        let mut min_dist = SignedDistance::INFINITE;
+        for (edge, edge_bounds) in contour.edges.iter().zip(&contour_index.edges) {
+            // The running minimum within this contour can never beat the best found
+            // in an earlier one, so prune against whichever is tighter.
+            let cur = min_dist.distance.abs().min(best);
+            if cannot_improve(edge_bounds.distance_squared_to_point(point), cur) {
+                continue;
+            }
+            min_dist = min_dist.select_closer(edge.signed_distance(point));
+        }
+
+        let abs_dist = min_dist.distance.abs();
+        if abs_dist < best {
+            best = abs_dist;
+        }
+    }
+
+    best
 }
 
 /// Compute the median of three values.
@@ -831,6 +896,114 @@ pub fn median_u8(a: u8, b: u8, c: u8) -> u8 {
 mod tests {
     use super::*;
     use crate::math::Contour;
+
+    /// The unpruned loop `min_abs_distance` replaced, kept as the reference to
+    /// compare against: the bounding box index is only worth having if it cannot
+    /// change an answer.
+    fn min_abs_distance_naive(shape: &Shape, point: Point2) -> f32 {
+        let mut min_abs_dist = f32::INFINITY;
+        for contour in &shape.contours {
+            let abs_dist = contour.signed_distance(point).distance.abs();
+            if abs_dist < min_abs_dist {
+                min_abs_dist = abs_dist;
+            }
+        }
+        min_abs_dist
+    }
+
+    /// A glyph-like shape: an outer ring of curves with a hole inside it, so both
+    /// the per-contour and per-edge rejections have something to reject.
+    fn make_curvy_ringed_shape() -> Shape {
+        let mut outer = Contour::new();
+        outer.add_cubic(
+            Point2::new(0.0, 0.0),
+            Point2::new(-6.0, 14.0),
+            Point2::new(16.0, 18.0),
+            Point2::new(20.0, 6.0),
+        );
+        outer.add_quadratic(
+            Point2::new(20.0, 6.0),
+            Point2::new(22.0, -6.0),
+            Point2::new(10.0, -4.0),
+        );
+        outer.add_line(Point2::new(10.0, -4.0), Point2::new(0.0, 0.0));
+
+        let mut hole = Contour::new();
+        hole.add_line(Point2::new(8.0, 4.0), Point2::new(8.0, 9.0));
+        hole.add_quadratic(
+            Point2::new(8.0, 9.0),
+            Point2::new(14.0, 11.0),
+            Point2::new(13.0, 4.0),
+        );
+        hole.add_line(Point2::new(13.0, 4.0), Point2::new(8.0, 4.0));
+
+        let mut shape = Shape::new();
+        shape.add_contour(outer);
+        shape.add_contour(hole);
+        shape
+    }
+
+    #[test]
+    fn test_pruned_distance_matches_unpruned() {
+        let mut shape = make_curvy_ringed_shape();
+        for contour in &mut shape.contours {
+            contour.winding();
+        }
+        let index = shape.index();
+
+        let area = shape.bounds().expand(5.0);
+        let steps = 60;
+        for i in 0..=steps {
+            for j in 0..=steps {
+                let point = Point2::new(
+                    area.min.x + area.width() * i as f32 / steps as f32,
+                    area.min.y + area.height() * j as f32 / steps as f32,
+                );
+                let pruned = min_abs_distance(&shape, &index, point);
+                let naive = min_abs_distance_naive(&shape, point);
+                assert_eq!(
+                    pruned.to_bits(),
+                    naive.to_bits(),
+                    "pruning changed the distance at {point:?}: {pruned} vs {naive}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_cannot_improve_never_prunes_a_tie() {
+        // A candidate exactly as far away as the best so far can still win on the
+        // pseudo-distance tie-break, so it must survive the bounds test.
+        assert!(!cannot_improve(4.0, 2.0));
+        // So can one within the comparator's tolerance of it.
+        assert!(!cannot_improve(2.0 * 2.0 + 1e-7, 2.0));
+        // Nothing is pruned before a first candidate exists.
+        assert!(!cannot_improve(1e30, f32::INFINITY));
+        // Clearly farther away: prune.
+        assert!(cannot_improve(4.1, 2.0));
+    }
+
+    #[test]
+    fn test_distance_field_is_symmetric_for_a_symmetric_shape() {
+        // The index visits edges in storage order, so a shape symmetric about its
+        // centre must still come out symmetric; an order-dependent prune would show
+        // up here as a lopsided field.
+        let generator = MsdfGenerator::new();
+        let mut shape = make_square_shape();
+        let config = MsdfConfig::new(16, 16)
+            .with_range(4.0)
+            .with_format(DistanceFieldFormat::Sdf);
+
+        let result = generator.generate(&mut shape, &config);
+
+        for y in 0..16 {
+            for x in 0..8 {
+                let left = result.bitmap.get_channel(x, y, 0);
+                let right = result.bitmap.get_channel(15 - x, y, 0);
+                assert_eq!(left, right, "row {y} is not symmetric at column {x}");
+            }
+        }
+    }
 
     fn make_square_shape() -> Shape {
         let mut contour = Contour::new();
