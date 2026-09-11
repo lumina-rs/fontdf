@@ -256,6 +256,28 @@ Run examples with:
 cargo run --example font_atlas --features "ttf-parser image atlas serde"
 ```
 
+## Development
+
+Test fonts are not committed. Fetch them before running the test suite:
+
+```bash
+bash scripts/download-test-fonts.sh
+```
+
+Most changes to the generator are meant to leave output exactly as it was, and
+the test suite does not check that — it asserts properties of a bitmap, not that
+every pixel matches what the last commit produced. `scripts/ab-compare.sh`
+builds a baseline revision in a throwaway worktree and compares the two binaries'
+atlases byte for byte:
+
+```bash
+scripts/ab-compare.sh                   # working tree vs HEAD
+scripts/ab-compare.sh --baseline main   # ...vs another revision
+scripts/ab-compare.sh --cjk             # add the slower CJK pages
+```
+
+It exits non-zero and names the configuration if any page or its metadata moved.
+
 ## License
 
 MIT OR Apache-2.0
