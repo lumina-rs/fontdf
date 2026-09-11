@@ -280,21 +280,6 @@ impl Contour {
         }
     }
 
-    /// Compute signed distance without winding adjustment.
-    ///
-    /// This returns the raw signed distance based on local edge geometry only.
-    /// Use this when you need to handle winding manually.
-    pub fn signed_distance_raw(&self, point: Point2) -> SignedDistance {
-        let mut min_dist = SignedDistance::INFINITE;
-
-        for edge in &self.edges {
-            let dist = edge.signed_distance(point);
-            min_dist = min_dist.select_closer(dist);
-        }
-
-        min_dist
-    }
-
     /// Find corners in this contour where the angle exceeds the threshold.
     ///
     /// Returns the indices of edges that start at corners.
