@@ -23,8 +23,8 @@ pub use contour_flattening::{
     coordinate_cross_contour_colors, find_connected_contour_groups,
     has_overlapping_same_winding_contours,
 };
-pub use edge_coloring::{color_edges, DEFAULT_ANGLE_THRESHOLD};
-pub use error_correction::{apply_error_correction, ErrorCorrectionConfig};
+pub use edge_coloring::{DEFAULT_ANGLE_THRESHOLD, color_edges};
+pub use error_correction::{ErrorCorrectionConfig, apply_error_correction};
 pub use generator::{
-    median, median_u8, GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds,
+    GeneratedBitmap, GeneratedGlyph, MsdfGenerator, PlaneBounds, median, median_u8,
 };

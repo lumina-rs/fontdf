@@ -165,11 +165,7 @@ impl Shape {
         }
 
         let inside = winding_number != 0;
-        if self.inverse_fill {
-            !inside
-        } else {
-            inside
-        }
+        if self.inverse_fill { !inside } else { inside }
     }
 
     /// Validate that the shape is well-formed.

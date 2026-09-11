@@ -27,6 +27,36 @@ jobs:
       - run: cargo test --all-features
       - run: cargo clippy --all-features -- -D warnings
 
+  # `--all-features` alone never exercises a partial build, so a call gated on
+  # one feature reaching into another (e.g. GeneratedAtlas::save needing both
+  # `image` and `serde`) compiles in CI and breaks for a downstream user who
+  # picked a smaller set.
+  features:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features:
+          - ""
+          - "atlas"
+          - "ttf-parser"
+          - "swash"
+          - "serde"
+          - "image"
+          - "rayon"
+          - "atlas,ttf-parser"
+          - "atlas,ttf-parser,image"
+          - "atlas,ttf-parser,serde"
+          - "atlas,ttf-parser,image,serde"
+          - "atlas,ttf-parser,image,serde,rayon"
+          - "atlas,swash"
+          - "cli"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --no-default-features --features "${{ matrix.features }}"
+
   security:
     runs-on: ubuntu-latest
     steps:

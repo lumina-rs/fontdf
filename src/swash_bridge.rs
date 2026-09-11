@@ -160,7 +160,9 @@ impl FontMetrics {
         // and sound in the degenerate case.
         #[allow(clippy::cast_possible_truncation)]
         fn font_units(value: f32) -> i16 {
-            value.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+            value
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
         }
 
         // swash provides underline/strikeout via metrics
@@ -353,11 +355,7 @@ impl<'a> FontSource for SwashFontSource<'a> {
 
     fn glyph_id(&self, c: char) -> Option<u16> {
         let id = self.font.charmap().map(c);
-        if id == 0 {
-            None
-        } else {
-            Some(id)
-        }
+        if id == 0 { None } else { Some(id) }
     }
 
     fn advance(&self, glyph_id: u16) -> Option<u16> {

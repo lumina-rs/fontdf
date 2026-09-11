@@ -12,6 +12,7 @@ Generate high-quality signed distance fields from TrueType/OpenType fonts for re
 - **Variable-size glyphs** - Tight-fitting bitmaps for efficient atlas space
 - **Tight packing** - Skyline and MaxRects algorithms (~85-95% efficiency)
 - **Multi-page atlases** - Automatic page overflow for large character sets (CJK)
+- **Parallel generation** - Optional `rayon` feature fans glyphs across cores; output is byte-identical
 - **Font metrics** - Extract ascender, descender, line height in em units
 - **Kerning support** - Extract kerning pairs from kern and GPOS tables
 - **Easy text rendering** - `plane_bounds` and `atlas_bounds` for trivial positioning
@@ -109,7 +110,7 @@ fontdf --font NotoSansCJK.otf \
 | `--max-size` | 2048 | Maximum atlas page dimension |
 | `--padding` | 1 | Padding between glyphs |
 | `--charset` | ascii | Character set (see below) |
-| `--kerning` | true | Include kerning pairs |
+| `--kerning [BOOL]` | true | Include kerning pairs; `--kerning false` to skip |
 
 ### Charset Options
 
@@ -230,6 +231,9 @@ fontdf = { version = "0.1", features = ["serde"] }
 
 # Full atlas generation
 fontdf = { version = "0.1", features = ["atlas", "ttf-parser", "image", "serde"] }
+
+# Parallel glyph generation across a rayon thread pool (output is unchanged)
+fontdf = { version = "0.1", features = ["atlas", "ttf-parser", "rayon"] }
 
 # CLI tool
 fontdf = { version = "0.1", features = ["cli"] }

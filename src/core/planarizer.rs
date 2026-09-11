@@ -17,8 +17,8 @@
 //! (N < 100), this completes in microseconds.
 
 use crate::math::intersection::{
-    intersect_curves_subdivision, intersect_line_cubic, intersect_line_quadratic, intersect_lines,
-    Intersection,
+    Intersection, intersect_curves_subdivision, intersect_line_cubic, intersect_line_quadratic,
+    intersect_lines,
 };
 use crate::math::segment::{Segment, TypedSegment};
 use crate::math::{EdgeSegment, Shape};

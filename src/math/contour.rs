@@ -407,7 +407,7 @@ mod tests {
         let mut c = make_square_contour();
         let original_winding = c.winding(); // Computes and caches
         c.reverse(); // Should flip the cached winding
-                     // The cached winding should now be the opposite
+        // The cached winding should now be the opposite
         let reversed_winding = c.cached_winding().expect("winding should be cached");
         assert_ne!(original_winding, reversed_winding);
     }

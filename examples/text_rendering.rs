@@ -12,9 +12,9 @@
 
 use std::fs;
 
+use fontdf::DistanceFieldFormat;
 use fontdf::atlas::{AtlasMetadata, Charset, FontAtlasGenerator, PackedGlyph};
 use fontdf::ttf_parser_bridge::TtfFontSource;
-use fontdf::DistanceFieldFormat;
 
 /// Represents a positioned glyph ready for rendering.
 #[derive(Debug)]

@@ -12,10 +12,10 @@
 
 use std::fs;
 
+use fontdf::DistanceFieldFormat;
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::packing::Packing;
 use fontdf::ttf_parser_bridge::TtfFontSource;
-use fontdf::DistanceFieldFormat;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Try to load a CJK font
@@ -32,7 +32,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("No CJK font found. Creating a demo with ASCII + Latin-1 instead.");
         println!("For CJK support, download a font like Noto Sans JP:");
         println!("  curl -L -o tests/fonts/NotoSansJP-Regular.ttf \\");
-        println!("    https://github.com/googlefonts/noto-cjk/raw/main/Sans/OTF/Japanese/NotoSansJP-Regular.otf");
+        println!(
+            "    https://github.com/googlefonts/noto-cjk/raw/main/Sans/OTF/Japanese/NotoSansJP-Regular.otf"
+        );
         println!();
 
         return demo_with_ascii();

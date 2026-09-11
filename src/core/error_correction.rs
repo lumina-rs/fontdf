@@ -83,10 +83,7 @@ pub fn apply_error_correction(bitmap: &mut Bitmap, config: &ErrorCorrectionConfi
                 }
 
                 // Check bottom-left diagonal
-                if x > 0
-                    && y + 1 < height
-                    && detect_clash(bitmap, x, y, x - 1, y + 1, config)
-                {
+                if x > 0 && y + 1 < height && detect_clash(bitmap, x, y, x - 1, y + 1, config) {
                     stencil[idx] = true;
                 }
             }

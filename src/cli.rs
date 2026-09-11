@@ -55,8 +55,14 @@ pub struct Args {
     #[arg(long, default_value = "ascii")]
     pub charset: String,
 
-    /// Include kerning pairs in output (default: true)
-    #[arg(long, default_value = "true")]
+    /// Include kerning pairs in output. `--kerning false` disables extraction.
+    #[arg(
+        long,
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true",
+    )]
     pub kerning: bool,
 }
 
@@ -140,5 +146,36 @@ impl Args {
             "mtsdf" => Ok(DistanceFieldFormat::Mtsdf),
             _ => Err(Error::invalid_format(&self.format, "sdf, msdf, or mtsdf")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn args(extra: &[&str]) -> Args {
+        let mut argv = vec!["fontdf", "--font", "f.ttf", "--output", "out"];
+        argv.extend_from_slice(extra);
+        Args::try_parse_from(argv).expect("args should parse")
+    }
+
+    #[test]
+    fn kerning_defaults_on() {
+        assert!(args(&[]).kerning);
+    }
+
+    #[test]
+    fn kerning_accepts_a_bare_flag() {
+        assert!(args(&["--kerning"]).kerning);
+    }
+
+    /// Regression: `--kerning` was a plain `bool` flag with `default_value =
+    /// "true"`, so it was always on and `--kerning false` was rejected as an
+    /// unexpected argument -- there was no way to turn extraction off.
+    #[test]
+    fn kerning_can_be_disabled() {
+        assert!(!args(&["--kerning", "false"]).kerning);
+        assert!(args(&["--kerning", "true"]).kerning);
     }
 }

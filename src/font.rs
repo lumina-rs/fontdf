@@ -30,7 +30,12 @@ use crate::metrics::FontMetrics;
 ///
 /// All measurements are in font units unless otherwise specified.
 /// Use [`FontMetrics::scaled`] to convert to pixel measurements.
-pub trait FontSource {
+///
+/// The `Sync` bound lets atlas generation fan glyphs out across a thread pool
+/// under the `rayon` feature. A font source is a read-only view of font data,
+/// so every backend in this crate already satisfies it; an implementor that
+/// needs interior mutability should use a `Sync` cell type such as `Mutex`.
+pub trait FontSource: Sync {
     /// Get font-level metrics.
     ///
     /// Returns metrics including units_per_em, ascender, descender, etc.

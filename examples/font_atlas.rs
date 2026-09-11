@@ -10,9 +10,9 @@
 
 use std::fs;
 
+use fontdf::DistanceFieldFormat;
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::ttf_parser_bridge::TtfFontSource;
-use fontdf::DistanceFieldFormat;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font

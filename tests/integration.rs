@@ -8,7 +8,10 @@
 //!
 //! Run with: cargo test --all-features --test integration
 
-#![cfg(all(feature = "ttf-parser", feature = "atlas"))]
+// `test_fonts` is set by build.rs only when the git-ignored fixture fonts are
+// present; see tests/fonts/README.md. Without it this file would fail to
+// compile rather than simply not run.
+#![cfg(all(feature = "ttf-parser", feature = "atlas", test_fonts))]
 
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::core::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};

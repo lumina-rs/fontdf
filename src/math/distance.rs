@@ -85,11 +85,7 @@ impl SignedDistance {
     /// - If absolute distances differ significantly, use the smaller one
     /// - If absolute distances are similar, use the pseudo-distance (dot) as tie-breaker
     pub fn select_closer(self, other: Self) -> Self {
-        if self < other {
-            self
-        } else {
-            other
-        }
+        if self < other { self } else { other }
     }
 
     /// Compare with tolerance for floating point comparison

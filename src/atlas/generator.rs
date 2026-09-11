@@ -60,15 +60,22 @@ pub enum Charset {
 
 impl Charset {
     /// Get all characters in this charset.
+    ///
+    /// Duplicates are removed and first-seen order is preserved, so overlapping
+    /// ranges (`unicode-range:0020-00FF,00A0-024F`) or a repeated character in a
+    /// custom string cannot produce two atlas entries for the same codepoint.
     pub fn chars(&self) -> Vec<char> {
-        match self {
+        let raw: Vec<char> = match self {
             Charset::Ascii => (' '..='~').collect(),
             Charset::Latin1 => (' '..='\u{00FF}')
                 .filter(|c| !c.is_control() || *c == ' ')
                 .collect(),
             Charset::Custom(chars) => chars.clone(),
             Charset::Ranges(ranges) => ranges.iter().flat_map(|r| r.clone()).collect(),
-        }
+        };
+
+        let mut seen = std::collections::HashSet::with_capacity(raw.len());
+        raw.into_iter().filter(|c| seen.insert(*c)).collect()
     }
 
     /// Create a charset from a string of characters.
@@ -176,60 +183,25 @@ impl FontAtlasGenerator {
         let mut packer =
             MultiPagePacker::new(self.packing, self.max_width, self.max_height, self.padding);
 
-        // First pass: generate all glyph bitmaps and collect data
-        let mut glyph_data: Vec<GlyphGenData> = Vec::new();
-
-        for c in &chars {
-            let Some(glyph_id) = font.glyph_id(*c) else {
-                continue;
-            };
-
-            let advance_em = font
-                .advance(glyph_id)
-                .map(|a| a as f32 / units_per_em)
-                .unwrap_or(0.0);
-
-            // Get glyph bounds in em units
-            let bounds_em = font.bounds_em(glyph_id);
-
-            // Get outline and generate SDF
-            if let Some(mut shape) = font.outline(glyph_id) {
-                // Scale shape from font units to em units
-                let scale = 1.0 / units_per_em;
-                for contour in &mut shape.contours {
-                    for edge in &mut contour.edges {
-                        *edge = scale_edge(edge, scale);
-                    }
-                }
-
-                if let Some(bounds) = bounds_em {
-                    let result = generator.generate_glyph(
-                        &mut shape,
-                        bounds,
-                        self.em_size,
-                        self.range,
-                        self.format,
-                    );
-
-                    glyph_data.push(GlyphGenData {
-                        codepoint: *c as u32,
-                        glyph_id,
-                        advance_em,
-                        bitmap: result.bitmap,
-                        plane_bounds: result.plane_bounds,
-                    });
-                }
-            } else {
-                // Glyph with no outline (e.g., space)
-                glyph_data.push(GlyphGenData {
-                    codepoint: *c as u32,
-                    glyph_id,
-                    advance_em,
-                    bitmap: Bitmap::new(0, 0, self.format),
-                    plane_bounds: PlaneBounds::default(),
-                });
-            }
-        }
+        // First pass: generate all glyph bitmaps and collect data.
+        //
+        // Every glyph is independent, so with the `rayon` feature this fans out
+        // across the thread pool. `filter_map(...).collect()` preserves charset
+        // order in both paths, which keeps packing (and therefore the atlas
+        // layout) identical whether or not the feature is enabled.
+        #[cfg(feature = "rayon")]
+        let glyph_data: Vec<GlyphGenData> = {
+            use rayon::prelude::*;
+            chars
+                .par_iter()
+                .filter_map(|c| self.generate_one(font, &generator, *c, units_per_em))
+                .collect()
+        };
+        #[cfg(not(feature = "rayon"))]
+        let glyph_data: Vec<GlyphGenData> = chars
+            .iter()
+            .filter_map(|c| self.generate_one(font, &generator, *c, units_per_em))
+            .collect();
 
         // Second pass: pack all glyphs
         let mut packed_glyphs: Vec<(GlyphGenData, Option<PackedRect>)> = Vec::new();
@@ -331,6 +303,60 @@ impl FontAtlasGenerator {
         Ok(GeneratedAtlas { pages, metadata })
     }
 
+    /// Generate the bitmap and metadata for a single character.
+    ///
+    /// Returns `None` when the font has no glyph for `c`, or when it has an
+    /// outline but no bounding box (nothing to rasterize into).
+    fn generate_one(
+        &self,
+        font: &impl FontSource,
+        generator: &MsdfGenerator,
+        c: char,
+        units_per_em: f32,
+    ) -> Option<GlyphGenData> {
+        let glyph_id = font.glyph_id(c)?;
+
+        let advance_em = font
+            .advance(glyph_id)
+            .map(|a| a as f32 / units_per_em)
+            .unwrap_or(0.0);
+
+        // Get glyph bounds in em units
+        let bounds_em = font.bounds_em(glyph_id);
+
+        // Get outline and generate SDF
+        let Some(mut shape) = font.outline(glyph_id) else {
+            // Glyph with no outline (e.g., space)
+            return Some(GlyphGenData {
+                codepoint: c as u32,
+                glyph_id,
+                advance_em,
+                bitmap: Bitmap::new(0, 0, self.format),
+                plane_bounds: PlaneBounds::default(),
+            });
+        };
+
+        // Scale shape from font units to em units
+        let scale = 1.0 / units_per_em;
+        for contour in &mut shape.contours {
+            for edge in &mut contour.edges {
+                *edge = scale_edge(edge, scale);
+            }
+        }
+
+        let bounds = bounds_em?;
+        let result =
+            generator.generate_glyph(&mut shape, bounds, self.em_size, self.range, self.format);
+
+        Some(GlyphGenData {
+            codepoint: c as u32,
+            glyph_id,
+            advance_em,
+            bitmap: result.bitmap,
+            plane_bounds: result.plane_bounds,
+        })
+    }
+
     /// Extract kerning pairs for the generated glyphs.
     fn extract_kerning(
         &self,
@@ -338,30 +364,40 @@ impl FontAtlasGenerator {
         glyphs: &[(GlyphGenData, Option<PackedRect>)],
         units_per_em: f32,
     ) -> Vec<KerningPairEm> {
-        let mut kerning = Vec::new();
-
         // Build glyph ID to codepoint map
         let glyph_ids: Vec<(u16, u32)> = glyphs
             .iter()
             .map(|(data, _)| (data.glyph_id, data.codepoint))
             .collect();
 
-        // Query all pairs
-        for &(left_id, left_cp) in &glyph_ids {
-            for &(right_id, right_cp) in &glyph_ids {
-                if let Some(kern) = font.kerning(left_id, right_id) {
-                    if kern != 0 {
-                        kerning.push(KerningPairEm {
-                            first: left_cp,
-                            second: right_cp,
-                            advance: kern as f32 / units_per_em,
-                        });
-                    }
-                }
-            }
-        }
+        // Query all pairs. This is O(n^2) in the glyph count -- for a full CJK
+        // charset that is hundreds of millions of lookups -- so under the
+        // `rayon` feature the outer (left-glyph) loop is split across the pool.
+        // Rows are collected in order and flattened, so the pair order matches
+        // the sequential path exactly.
+        let row = |&(left_id, left_cp): &(u16, u32)| -> Vec<KerningPairEm> {
+            glyph_ids
+                .iter()
+                .filter_map(|&(right_id, right_cp)| {
+                    let kern = font.kerning(left_id, right_id)?;
+                    (kern != 0).then(|| KerningPairEm {
+                        first: left_cp,
+                        second: right_cp,
+                        advance: kern as f32 / units_per_em,
+                    })
+                })
+                .collect()
+        };
 
-        kerning
+        #[cfg(feature = "rayon")]
+        {
+            use rayon::prelude::*;
+            glyph_ids.par_iter().flat_map_iter(row).collect()
+        }
+        #[cfg(not(feature = "rayon"))]
+        {
+            glyph_ids.iter().flat_map(row).collect()
+        }
     }
 }
 
@@ -404,7 +440,10 @@ impl GeneratedAtlas {
     /// Save atlas to files.
     ///
     /// Creates `{base_name}.json` and `{base_name}_0.png`, `{base_name}_1.png`, etc.
-    #[cfg(feature = "image")]
+    ///
+    /// Requires both the `image` and `serde` features, since it writes the pages
+    /// *and* the metadata. With `image` alone, use [`save_page`](Self::save_page).
+    #[cfg(all(feature = "image", feature = "serde"))]
     pub fn save(&mut self, base_name: impl AsRef<Path>) -> Result<()> {
         use image::{ImageBuffer, Luma, Rgb, Rgba};
 
@@ -512,8 +551,8 @@ fn copy_bitmap_to_atlas(atlas: &mut Bitmap, glyph: &Bitmap, x: u32, y: u32) {
 
 /// Scale an edge by a factor.
 fn scale_edge(edge: &crate::math::EdgeSegment, scale: f32) -> crate::math::EdgeSegment {
-    use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
     use crate::math::EdgeSegment;
+    use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
 
     match edge {
         EdgeSegment::Line(l) => EdgeSegment::Line(LineSegment::with_color(
@@ -561,9 +600,26 @@ mod tests {
         assert_eq!(chars, vec!['A', 'B', 'C', '0', '1', '2']);
     }
 
+    /// Regression: overlapping ranges and repeated characters used to emit one
+    /// atlas entry per occurrence, wasting page area and putting duplicate
+    /// codepoints in the metadata.
+    #[test]
+    fn charset_deduplicates_and_keeps_order() {
+        let overlapping = Charset::Ranges(vec!['A'..='C', 'B'..='D']);
+        assert_eq!(overlapping.chars(), vec!['A', 'B', 'C', 'D']);
+
+        assert_eq!(Charset::from_string("AABB").chars(), vec!['A', 'B']);
+        assert_eq!(Charset::from_string("banana").chars(), vec!['b', 'a', 'n']);
+
+        let ascii = Charset::Ascii.chars();
+        assert_eq!(ascii.len(), 95);
+        let unique: std::collections::HashSet<char> = ascii.iter().copied().collect();
+        assert_eq!(unique.len(), ascii.len());
+    }
+
     #[test]
     fn test_generator_builder() {
-        let gen = FontAtlasGenerator::new()
+        let atlas_gen = FontAtlasGenerator::new()
             .with_format(DistanceFieldFormat::Msdf)
             .with_em_size(64.0)
             .with_range(8.0)
@@ -572,12 +628,12 @@ mod tests {
             .with_padding(2)
             .with_kerning(false);
 
-        assert_eq!(gen.format, DistanceFieldFormat::Msdf);
-        assert!((gen.em_size - 64.0).abs() < 1e-6);
-        assert!((gen.range - 8.0).abs() < 1e-6);
-        assert_eq!(gen.max_width, 4096);
-        assert_eq!(gen.max_height, 4096);
-        assert_eq!(gen.padding, 2);
-        assert!(!gen.include_kerning);
+        assert_eq!(atlas_gen.format, DistanceFieldFormat::Msdf);
+        assert!((atlas_gen.em_size - 64.0).abs() < 1e-6);
+        assert!((atlas_gen.range - 8.0).abs() < 1e-6);
+        assert_eq!(atlas_gen.max_width, 4096);
+        assert_eq!(atlas_gen.max_height, 4096);
+        assert_eq!(atlas_gen.padding, 2);
+        assert!(!atlas_gen.include_kerning);
     }
 }
