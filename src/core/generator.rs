@@ -798,8 +798,18 @@ impl MsdfGenerator {
             }
         }
 
-        // Edges sign a point inside the outline negative; the field is written
-        // with inside positive, so the per-edge value is negated on the way out.
+        // An edge signs by which side of its own direction a point falls on, so
+        // what that sign *means* depends on the contour's winding: inside is
+        // positive around a clockwise contour (TrueType outers) and negative
+        // around a counter-clockwise one. `Contour::signed_distance` resolves
+        // that by consulting the cached winding; this loop deliberately does not
+        // go through it, because overlapping contours make per-contour winding
+        // the wrong authority and the caller has already settled the question
+        // for the whole pixel with one non-zero winding test.
+        //
+        // The negation here therefore assumes nothing -- it lands the channels
+        // in the field's convention for one winding and the wrong way round for
+        // the other, and the check below is what actually decides.
         let channel = |edge: Option<&EdgeSegment>, fallback: &SignedDistance| -> f32 {
             match edge {
                 Some(edge) => -edge.pseudo_distance(point).distance,
@@ -813,10 +823,11 @@ impl MsdfGenerator {
             channel(best_b, &min_b),
         );
 
-        // Overlapping contours can leave an edge signing a point the opposite way
-        // to the non-zero winding test the caller used, and that test is the
-        // authority. Flipping all three together keeps the median consistent with
-        // the true SDF instead of letting one channel dissent.
+        // Orient the triple against the nearest edge of any colour. This is not
+        // only an overlap safeguard: it is what makes the negation above correct
+        // for both windings, and it fires for every pixel of a clockwise
+        // contour. Flipping all three together is the point -- a channel
+        // reoriented on its own would dissent from the median.
         let implied = -min_any.distance;
         if implied != 0.0 && implied.is_finite() && implied.signum() != sign.signum() {
             (-r, -g, -b)
