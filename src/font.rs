@@ -52,6 +52,26 @@ pub trait FontSource: Sync {
     /// Returns `None` if the character is not present in the font.
     fn glyph_id(&self, c: char) -> Option<u16>;
 
+    /// Number of glyphs in the font.
+    ///
+    /// Valid glyph ids are `0..glyph_count()`. This is what makes "every glyph
+    /// in the font" expressible, which a `cmap` walk cannot express: a ligature
+    /// or a positional form is reachable only through shaping.
+    fn glyph_count(&self) -> u16;
+
+    /// Every `(codepoint, glyph_id)` pair the font's character map defines.
+    ///
+    /// Used to label glyphs with the characters that reach them, so an atlas
+    /// built from glyph ids is still readable by a consumer that starts from
+    /// text. The mapping is many-to-one: several codepoints commonly share a
+    /// glyph, and glyphs only shaping can select appear in no pair at all.
+    ///
+    /// The default returns nothing, which costs only those labels. A backend
+    /// that can walk its `cmap` should override it. The order is unspecified.
+    fn cmap_entries(&self) -> Vec<(u32, u16)> {
+        Vec::new()
+    }
+
     /// Get the horizontal advance width for a glyph.
     ///
     /// Returns the advance width in font units, or `None` if the glyph

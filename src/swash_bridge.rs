@@ -358,6 +358,34 @@ impl<'a> FontSource for SwashFontSource<'a> {
         if id == 0 { None } else { Some(id) }
     }
 
+    fn glyph_count(&self) -> u16 {
+        self.font.metrics(&[]).glyph_count
+    }
+
+    /// Enumerates the character map, then resolves each codepoint back through
+    /// [`glyph_id`](Self::glyph_id).
+    ///
+    /// The round trip is not redundant: `Charmap::map` remaps U+0000..=U+00FF
+    /// into the U+F000 private-use block for symbol encodings, so what the
+    /// enumeration reports and what a lookup returns can differ, and the labels
+    /// have to match the lookups the rest of the pipeline makes.
+    fn cmap_entries(&self) -> Vec<(u32, u16)> {
+        let charmap = self.font.charmap();
+
+        let mut codepoints: Vec<u32> = Vec::new();
+        charmap.enumerate(|codepoint, _| codepoints.push(codepoint));
+        codepoints.sort_unstable();
+        codepoints.dedup();
+
+        codepoints
+            .into_iter()
+            .filter_map(|codepoint| {
+                let c = char::from_u32(codepoint)?;
+                Some((codepoint, self.glyph_id(c)?))
+            })
+            .collect()
+    }
+
     fn advance(&self, glyph_id: u16) -> Option<u16> {
         // swash provides advance in font units when no size is specified
         let glyph_metrics = self.font.glyph_metrics(&[]);

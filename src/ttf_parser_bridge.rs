@@ -31,6 +31,7 @@ use crate::math::{Contour, EdgeSegment, Point2, Shape};
 use std::collections::BTreeMap;
 
 use crate::metrics::{FontMetrics, KerningPair, LineMetrics};
+use ttf_parser::cmap::Subtable;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 /// A shape extracted from a ttf-parser font glyph.
@@ -759,6 +760,38 @@ impl<'a> FontSource for TtfFontSource<'a> {
 
     fn glyph_id(&self, c: char) -> Option<u16> {
         self.face.glyph_index(c).map(|g| g.0)
+    }
+
+    fn glyph_count(&self) -> u16 {
+        self.face.number_of_glyphs()
+    }
+
+    /// Walks the Unicode `cmap` subtables.
+    ///
+    /// Each codepoint a subtable covers is resolved back through
+    /// [`glyph_id`](Self::glyph_id) rather than through the subtable that
+    /// produced it, so the labels agree with what the rest of the pipeline would
+    /// have looked up: `Face::glyph_index` picks one preferred subtable, and two
+    /// subtables may disagree about a codepoint.
+    fn cmap_entries(&self) -> Vec<(u32, u16)> {
+        let Some(cmap) = self.face.tables().cmap else {
+            return Vec::new();
+        };
+
+        let mut codepoints: Vec<u32> = Vec::new();
+        for subtable in cmap.subtables.into_iter().filter(Subtable::is_unicode) {
+            subtable.codepoints(|code_point| codepoints.push(code_point));
+        }
+        codepoints.sort_unstable();
+        codepoints.dedup();
+
+        codepoints
+            .into_iter()
+            .filter_map(|code_point| {
+                let c = char::from_u32(code_point)?;
+                Some((code_point, self.face.glyph_index(c)?.0))
+            })
+            .collect()
     }
 
     fn advance(&self, glyph_id: u16) -> Option<u16> {
