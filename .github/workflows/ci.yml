@@ -11,7 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # cache-on-failure: the save step is skipped by default when a job
+      # fails, so a run that builds from cold and then trips a lint throws the
+      # whole build away and the next push starts cold again. Every job here
+      # ends in a step that can fail after the expensive build -- clippy below,
+      # the -D warnings example check in the features job -- which is exactly
+      # the shape that loses a cache. (Learned in lumina, where it cost eight
+      # consecutive 23-26 minute runs.)
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       # Test fixtures are git-ignored (OFL fonts, ~45 MB); the integration
       # tests include_bytes! them at compile time.
       - name: Cache test fonts
@@ -30,45 +39,56 @@ jobs:
       # sees, and the examples drift out of line with the crate's own rules.
       - run: cargo clippy --all-features --all-targets -- -D warnings
 
-  # `--all-features` alone never exercises a partial build, so a call gated on
-  # one feature reaching into another (e.g. GeneratedAtlas::save needing both
-  # `image` and `serde`) compiles in CI and breaks for a downstream user who
-  # picked a smaller set.
+  # Every feature on its own, enumerated by cargo-hack rather than listed here,
+  # so a feature added later is covered without anyone remembering to extend a
+  # list -- which is how `cli-base` came to need adding by hand. Covers the
+  # empty set and `default` too. `--exclude-all-features` skips the implicit
+  # blanket run; the check job above already does that one.
+  each-feature:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo install cargo-hack --locked
+      # Library and binaries. `--no-dev-deps` also strips example targets,
+      # which is why they need the separate pass below.
+      - run: cargo hack check --each-feature --no-dev-deps --exclude-all-features
+      - run: cargo hack check --each-feature --examples --exclude-all-features
+        env:
+          RUSTFLAGS: "-D warnings"
+
+  # Combinations, which --each-feature cannot infer: a call gated on one feature
+  # reaching into another (GeneratedAtlas::save needs both `image` and `serde`)
+  # is invisible to every build that has one feature at a time, and to
+  # `--all-features`, which has them all. These are the sets a user picks.
   features:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         features:
-          - ""
-          - "atlas"
-          - "ttf-parser"
-          - "swash"
-          - "serde"
-          - "image"
-          - "rayon"
           - "atlas,ttf-parser"
           - "atlas,ttf-parser,image"
           - "atlas,ttf-parser,serde"
           - "atlas,ttf-parser,image,serde"
           - "atlas,ttf-parser,image,serde,rayon"
           - "atlas,swash"
-          - "cli"
-          # The thread-free binary: `cli-base` alone is the one build where the
-          # CLI compiles without rayon, so it is where a `-j` or pool call that
-          # forgot its `cfg` would show up.
-          - "cli-base"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo check --no-default-features --features "${{ matrix.features }}"
-      # `cargo check` builds the lib and bins but never examples, so the one
-      # job that exercises partial builds was skipping the only outside
-      # consumer of the public API in this repo. Three examples called
-      # `GeneratedAtlas::save` -- gated on `image` + `serde` -- and nothing
-      # caught it, because nothing compiled them without those features. The
-      # examples read their fonts at runtime, so this needs no fixtures.
+      # `cargo check` builds the lib and bins but never examples, so the jobs
+      # that exercise partial builds used to skip the only outside consumer of
+      # this crate's public API. Three examples called `GeneratedAtlas::save`
+      # -- gated on `image` + `serde` -- and nothing caught it, because nothing
+      # compiled them without those features. The examples read their fonts at
+      # runtime, so this needs no fixtures.
       #
       # Warnings are errors here: an example that keeps compiling while a
       # helper goes dead is one whose `required-features` no longer describe
@@ -83,6 +103,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo install cargo-deny --locked
       - run: cargo deny check
       - run: cargo install cargo-audit --locked
@@ -102,6 +124,8 @@ jobs:
         with:
           components: miri
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo miri test --lib --all-features
         env:
           PROPTEST_CASES: "8"
