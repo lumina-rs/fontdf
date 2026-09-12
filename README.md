@@ -315,12 +315,24 @@ See the `examples/` directory:
 - `basic_sdf.rs` - Single glyph SDF generation
 - `custom_shape.rs` - Generate SDF from custom vector shapes
 - `cjk_support.rs` - CJK character support
+- `ec_quality.rs` - Error-correction quality comparison
+- `glyph_bounds_test.rs` - Per-glyph bounds and transform check
+- `render_preview.rs` - Software MSDF renderer for eyeballing output
 
 Run examples with:
 
 ```bash
 cargo run --example font_atlas --features "ttf-parser image atlas serde"
 ```
+
+Each example declares the features it needs, so running one without them names
+the missing set rather than failing to compile:
+
+```
+error: target `font_atlas` in package `fontdf` requires the features: `atlas`, `ttf-parser`, `image`, `serde`
+```
+
+They read fonts from `tests/fonts/` at runtime; see `tests/fonts/README.md`.
 
 ## Development
 

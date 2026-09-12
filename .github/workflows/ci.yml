@@ -63,6 +63,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --no-default-features --features "${{ matrix.features }}"
+      # `cargo check` builds the lib and bins but never examples, so the one
+      # job that exercises partial builds was skipping the only outside
+      # consumer of the public API in this repo. Three examples called
+      # `GeneratedAtlas::save` -- gated on `image` + `serde` -- and nothing
+      # caught it, because nothing compiled them without those features. The
+      # examples read their fonts at runtime, so this needs no fixtures.
+      #
+      # Warnings are errors here: an example that keeps compiling while a
+      # helper goes dead is one whose `required-features` no longer describe
+      # what it uses, and the dead-code warning is the only early signal.
+      - run: cargo check --examples --no-default-features --features "${{ matrix.features }}"
+        env:
+          RUSTFLAGS: "-D warnings"
 
   security:
     runs-on: ubuntu-latest

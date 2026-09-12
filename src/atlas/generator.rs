@@ -24,10 +24,17 @@
 //! ```
 
 use std::collections::HashMap;
+// Only the save methods below name a path or build an error, and each of those
+// is gated on `image` or `serde`. Ungated, these two imports warn in every
+// build that has neither -- which is the build most likely to be someone
+// depending on this crate for the generator alone.
+#[cfg(any(feature = "image", feature = "serde"))]
 use std::path::Path;
 
 use crate::core::{Bitmap, DistanceFieldFormat, MsdfGenerator, PlaneBounds};
-use crate::error::{Error, Result};
+#[cfg(any(feature = "image", feature = "serde"))]
+use crate::error::Error;
+use crate::error::Result;
 use crate::font::FontSource;
 use crate::math::Point2;
 use crate::packing::{MultiPagePacker, PackedRect, Packing};
