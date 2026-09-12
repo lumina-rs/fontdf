@@ -19,6 +19,10 @@ use fontdf::ttf_parser_bridge::TtfFontSource;
 /// Represents a positioned glyph ready for rendering.
 #[derive(Debug)]
 struct GlyphInstance {
+    /// The character this came from, so the printout below can label it. A real
+    /// renderer does not need it -- and could not always supply it, since a
+    /// shaped glyph may come from several characters or none.
+    c: char,
     /// Screen X position (left edge of glyph quad)
     x: f32,
     /// Screen Y position (bottom edge of glyph quad)
@@ -94,6 +98,7 @@ impl<'a> TextLayout<'a> {
             // Only add instance if glyph has visual content
             if glyph_w > 0.0 && glyph_h > 0.0 {
                 instances.push(GlyphInstance {
+                    c,
                     x: glyph_x,
                     y: glyph_y,
                     width: glyph_w,
@@ -180,11 +185,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Starting position: ({}, {})", x, baseline_y);
     println!("Generated {} glyph instances:\n", instances.len());
 
-    for (i, inst) in instances.iter().enumerate() {
-        let c = text.chars().nth(i).unwrap_or('?');
+    // Label each instance with the character it came from, which the instance
+    // carries: indexing the text by instance number instead drifts as soon as a
+    // character produces no quad, and the space in this string is one.
+    for inst in &instances {
         println!(
             "  '{}': pos=({:.1}, {:.1}) size=({:.1}x{:.1}) uv=[{:.3}, {:.3}, {:.3}, {:.3}] page={}",
-            c,
+            inst.c,
             inst.x,
             inst.y,
             inst.width,
