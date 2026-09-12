@@ -58,12 +58,13 @@ fn run() -> Result<()> {
 
     let font_source = TtfFontSource::new(&face);
 
-    // Count characters for display
-    let char_count = charset.chars().len();
+    // Count the glyphs the charset actually asks for. Characters that share a
+    // glyph count once, which is also how many entries the atlas will have.
+    let requested = charset.resolve(&font_source).len();
     eprintln!(
-        "Generating {} atlas for {} characters from '{}'",
+        "Generating {} atlas for {} glyphs from '{}'",
         args.format.to_uppercase(),
-        char_count,
+        requested,
         args.font.display()
     );
 

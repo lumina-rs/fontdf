@@ -51,7 +51,8 @@ pub struct Args {
     pub padding: u32,
 
     /// Character set to include.
-    /// Options: ascii, latin1, custom string, file:path.txt, or unicode-range:XXXX-YYYY
+    /// Options: ascii, latin1, all-glyphs, custom string, file:path.txt,
+    /// unicode-range:XXXX-YYYY, or glyphs:N,M-P
     #[arg(long, default_value = "ascii")]
     pub charset: String,
 
@@ -82,6 +83,41 @@ impl Args {
 
         if s == "latin1" {
             return Ok(Charset::Latin1);
+        }
+
+        // Every glyph in the font, including those only shaping can select.
+        if s == "all-glyphs" {
+            return Ok(Charset::AllGlyphs);
+        }
+
+        // Glyph ids: glyphs:4,7,100-120. Decimal, because that is what a shaper
+        // and a font inspector both report; the unicode-range form above is the
+        // one that takes hex.
+        if let Some(ids_str) = s.strip_prefix("glyphs:") {
+            let mut ids = Vec::new();
+            for part in ids_str.split(',') {
+                let part = part.trim();
+                let parse = |value: &str| -> Result<u16> {
+                    value.parse::<u16>().map_err(|_| {
+                        Error::invalid_argument(format!("Invalid glyph id '{}'", value))
+                    })
+                };
+
+                match part.split_once('-') {
+                    Some((low, high)) => {
+                        let (start, end) = (parse(low)?, parse(high)?);
+                        if start > end {
+                            return Err(Error::invalid_argument(format!(
+                                "Glyph range '{}' runs backwards",
+                                part
+                            )));
+                        }
+                        ids.extend(start..=end);
+                    }
+                    None => ids.push(parse(part)?),
+                }
+            }
+            return Ok(Charset::Glyphs(ids));
         }
 
         // File reference: file:path/to/chars.txt
@@ -176,5 +212,58 @@ mod tests {
     fn kerning_can_be_disabled() {
         assert!(!args(&["--kerning", "false"]).kerning);
         assert!(args(&["--kerning", "true"]).kerning);
+    }
+
+    fn charset(spec: &str) -> Charset {
+        args(&["--charset", spec])
+            .parse_charset()
+            .expect("charset should parse")
+    }
+
+    #[test]
+    fn charset_parses_glyph_ids() {
+        let Charset::Glyphs(ids) = charset("glyphs:4,7,100-103") else {
+            panic!("expected a glyph-id charset");
+        };
+        assert_eq!(ids, vec![4, 7, 100, 101, 102, 103]);
+
+        assert!(matches!(charset("all-glyphs"), Charset::AllGlyphs));
+    }
+
+    /// A single-id range and the largest id both have to survive: `65535-65535`
+    /// is a legal request, and `start..=end` on `u16` is where an inclusive
+    /// range at the type's ceiling would go wrong if it were written `start..end`.
+    #[test]
+    fn charset_glyph_range_edges() {
+        let Charset::Glyphs(ids) = charset("glyphs:9-9,65534-65535") else {
+            panic!("expected a glyph-id charset");
+        };
+        assert_eq!(ids, vec![9, 65534, 65535]);
+    }
+
+    #[test]
+    fn charset_rejects_malformed_glyph_ids() {
+        let bad = |spec: &str| {
+            args(&["--charset", spec])
+                .parse_charset()
+                .expect_err("should be rejected")
+        };
+
+        bad("glyphs:abc");
+        bad("glyphs:70000"); // past u16
+        bad("glyphs:10-4"); // backwards
+        bad("glyphs:"); // empty
+    }
+
+    /// The character forms must keep working: `glyphs:` and `all-glyphs` are new
+    /// spellings, not a change to what an ordinary string means.
+    #[test]
+    fn charset_character_forms_unchanged() {
+        assert!(matches!(charset("ascii"), Charset::Ascii));
+        assert!(matches!(charset("latin1"), Charset::Latin1));
+        let Charset::Custom(chars) = charset("glyph") else {
+            panic!("a bare word is still a custom character list");
+        };
+        assert_eq!(chars, vec!['g', 'l', 'y', 'p', 'h']);
     }
 }
