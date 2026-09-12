@@ -9,6 +9,12 @@ repository = "https://github.com/lumina-rs/fontdf"
 keywords = ["msdf", "sdf", "font", "distance-field", "text-rendering"]
 categories = ["graphics", "rendering", "game-development"]
 rust-version = "1.85"
+# `docs/` is git-ignored as internal analysis that stays on this machine.
+# SECURITY_AUDIT.md was force-added before that rule and is still tracked, so
+# it was reaching the published tarball -- an internal checklist, open items
+# and all, shipped to every consumer and every vendored copy. Excluding it
+# leaves it in git and keeps it out of the crate.
+exclude = ["docs/"]
 
 [features]
 default = []
