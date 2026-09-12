@@ -54,6 +54,10 @@ jobs:
           - "atlas,ttf-parser,image,serde,rayon"
           - "atlas,swash"
           - "cli"
+          # The thread-free binary: `cli-base` alone is the one build where the
+          # CLI compiles without rayon, so it is where a `-j` or pool call that
+          # forgot its `cfg` would show up.
+          - "cli-base"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -1,6 +1,7 @@
 //! CLI tool for generating SDF/MSDF font atlases.
 //!
-//! This binary is only available when compiled with the `cli` feature.
+//! This binary is only available when compiled with the `cli` feature (or
+//! `cli-base`, which is the same tool without parallel generation).
 //!
 //! # Example
 //!
@@ -17,8 +18,12 @@
 //!        --range 6 \
 //!        --packing maxrects \
 //!        --max-size 4096 \
-//!        --kerning
+//!        --kerning \
+//!        --threads 4
 //! ```
+//!
+//! `--threads`/`-j` exists only in a build with the `rayon` feature (which the
+//! `cli` feature turns on); a `cli-base` build is single-threaded.
 
 use std::fs;
 use std::process::ExitCode;
@@ -43,6 +48,10 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args = Args::parse_args();
+
+    // Size the thread pool before anything touches it, since the first parallel
+    // call would otherwise install the default one and make `-j` a no-op.
+    args.configure_thread_pool()?;
 
     // Parse arguments
     let format = args.distance_field_format()?;

@@ -48,7 +48,8 @@
 //! - `atlas` - Font atlas generation utilities
 //! - `rayon` - Parallel batch generation
 //! - `serde` - JSON serialization for metrics and atlas data
-//! - `cli` - Command-line tool for atlas generation
+//! - `cli` - Command-line tool for atlas generation (`cli-base` + `rayon`)
+//! - `cli-base` - The same tool without a thread pool, for thread-free builds
 
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
@@ -88,7 +89,7 @@ pub use atlas::{
     FontMetricsEm, GeneratedAtlas, GlyphRequest, KerningPairEm, PackedGlyph, PageInfo,
 };
 
-#[cfg(feature = "cli")]
+#[cfg(feature = "cli-base")]
 pub mod cli;
 
 // Re-export error types at crate root

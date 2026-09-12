@@ -65,12 +65,55 @@ pub struct Args {
         default_missing_value = "true",
     )]
     pub kerning: bool,
+
+    /// Worker threads for glyph generation. Defaults to one per available core.
+    ///
+    /// Only exists when built with the `rayon` feature; a `cli-base` build is
+    /// single-threaded and rejects the flag rather than ignoring it.
+    #[cfg(feature = "rayon")]
+    #[arg(short = 'j', long)]
+    pub threads: Option<usize>,
 }
 
 impl Args {
     /// Parse command-line arguments.
     pub fn parse_args() -> Self {
         Self::parse()
+    }
+
+    /// Size the rayon pool that glyph generation will run on.
+    ///
+    /// Call once, before any parallel work: `build_global` installs the process
+    /// pool and refuses a second install. Without `-j` nothing is installed and
+    /// rayon sizes itself from the available parallelism, which already accounts
+    /// for CPU affinity and cgroup quota -- so the flag is for asking for *fewer*
+    /// threads than the machine has, on a shared or throttled box.
+    #[cfg(feature = "rayon")]
+    pub fn configure_thread_pool(&self) -> Result<()> {
+        let Some(threads) = self.threads else {
+            return Ok(());
+        };
+
+        // rayon reads 0 as "pick for me", which is not what someone typing it
+        // means -- they either miscomputed a shell expression or expected no
+        // parallelism at all. Neither should be answered with every core.
+        if threads == 0 {
+            return Err(Error::invalid_config(
+                "threads",
+                "--threads must be at least 1",
+            ));
+        }
+
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build_global()
+            .map_err(|e| Error::invalid_config("threads", e.to_string()))
+    }
+
+    /// Without rayon there is no pool to size, and `-j` does not parse.
+    #[cfg(not(feature = "rayon"))]
+    pub fn configure_thread_pool(&self) -> Result<()> {
+        Ok(())
     }
 
     /// Parse the charset string into a Charset enum.
@@ -212,6 +255,28 @@ mod tests {
     fn kerning_can_be_disabled() {
         assert!(!args(&["--kerning", "false"]).kerning);
         assert!(args(&["--kerning", "true"]).kerning);
+    }
+
+    /// `-j` is a request for *fewer* threads than the machine has, so absent
+    /// means "rayon decides" -- not some fixed number this code picked.
+    #[cfg(feature = "rayon")]
+    #[test]
+    fn threads_default_to_the_pool_default() {
+        assert_eq!(args(&[]).threads, None);
+        assert_eq!(args(&["-j", "4"]).threads, Some(4));
+        assert_eq!(args(&["--threads", "4"]).threads, Some(4));
+    }
+
+    /// `-j 0` reaches rayon as "use the default", i.e. every core -- the
+    /// opposite of what the number asks for. It has to be refused before it
+    /// gets there, and refused without installing a pool.
+    #[cfg(feature = "rayon")]
+    #[test]
+    fn threads_rejects_zero() {
+        let err = args(&["-j", "0"])
+            .configure_thread_pool()
+            .expect_err("zero threads should be refused");
+        assert!(err.to_string().contains("at least 1"), "{}", err);
     }
 
     fn charset(spec: &str) -> Charset {

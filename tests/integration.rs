@@ -23,7 +23,6 @@
 
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::core::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
-use fontdf::metrics::FontMetrics;
 use fontdf::packing::Packing;
 use fontdf::ttf_parser_bridge::{FontFace, TtfFontSource, TtfShape};
 use ttf_parser::{Face, GlyphId};
@@ -480,6 +479,7 @@ fn test_atlas_metadata_json_contains_kerning() {
 #[cfg(feature = "swash")]
 #[test]
 fn test_font_metrics_from_swash() {
+    use fontdf::metrics::FontMetrics;
     use swash::FontRef;
 
     let font = FontRef::from_index(JETBRAINS_MONO, 0).expect("failed to parse with swash");

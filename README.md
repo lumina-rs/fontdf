@@ -12,7 +12,7 @@ Generate high-quality signed distance fields from TrueType/OpenType fonts for re
 - **Variable-size glyphs** - Tight-fitting bitmaps for efficient atlas space
 - **Tight packing** - Skyline and MaxRects algorithms (~85-95% efficiency)
 - **Multi-page atlases** - Automatic page overflow for large character sets (CJK)
-- **Parallel generation** - Optional `rayon` feature fans glyphs across cores; output is byte-identical
+- **Parallel generation** - The CLI fans glyphs across cores by default (`-j` to cap it); as a library `rayon` is opt-in. Output is byte-identical either way
 - **Font metrics** - Extract ascender, descender, line height in em units
 - **Kerning support** - Extract kerning pairs from kern and GPOS tables
 - **Easy text rendering** - `plane_bounds` and `atlas_bounds` for trivial positioning
@@ -99,7 +99,8 @@ fontdf --font NotoSansCJK.otf \
     --packing maxrects \
     --max-size 4096 \
     --charset unicode-range:4E00-9FFF \
-    --kerning
+    --kerning \
+    --threads 4
 ```
 
 ### CLI Options
@@ -116,6 +117,30 @@ fontdf --font NotoSansCJK.otf \
 | `--padding` | 1 | Padding between glyphs |
 | `--charset` | ascii | Character set (see below) |
 | `--kerning [BOOL]` | true | Include kerning pairs; `--kerning false` to skip |
+| `--threads`, `-j` | one per core | Worker threads for glyph generation |
+
+### Threads
+
+Glyphs are generated in parallel, one worker per available core. The count
+already respects CPU affinity and cgroup quota, so a single-core box or a
+1-CPU container needs no flag -- it just runs with one worker.
+
+Use `-j` to ask for *fewer* threads than the machine has, which is what you
+want on a shared build machine or when the atlas bake is sharing a box with
+something latency-sensitive:
+
+```bash
+fontdf --font Roboto.ttf --output roboto -j 2
+```
+
+The atlas is byte-identical whatever the thread count, so `-j` is purely a
+speed and politeness knob -- it can never change what you ship.
+
+`RAYON_NUM_THREADS` is honoured too, for setting a cap across a whole build
+without touching each invocation; `-j` wins where both are given.
+
+A binary built with `cli-base` instead of `cli` has no thread pool at all and
+rejects `-j` rather than silently ignoring it. See [Feature Flags](#feature-flags).
 
 ### Charset Options
 
@@ -263,6 +288,22 @@ fontdf = { version = "0.1", features = ["atlas", "ttf-parser", "rayon"] }
 # CLI tool
 fontdf = { version = "0.1", features = ["cli"] }
 ```
+
+`rayon` is off by default for the library: a thread pool belongs to the
+application, not to a crate it depends on, and enabling it by default would
+break `wasm32-unknown-unknown` targets outright. The CLI owns its own process,
+so it turns `rayon` on -- `cli` is `cli-base` plus `rayon`.
+
+To build the command-line tool without a thread pool (packaging for a sandbox
+that forbids spawning threads, or trimming six crates off the dependency
+tree), install `cli-base` instead:
+
+```bash
+cargo install fontdf --no-default-features --features cli-base
+```
+
+It is the same tool and writes the same bytes, only single-threaded, and it
+has no `-j` flag.
 
 ## Examples
 

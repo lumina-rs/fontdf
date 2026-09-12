@@ -23,8 +23,12 @@ image = ["dep:image"]
 # Atlas generation utilities
 atlas = []
 
-# CLI tool
-cli = ["atlas", "image", "ttf-parser", "serde", "rayon", "dep:clap"]
+# CLI tool. `cli` is the one to install: everything the binary needs, plus
+# parallel generation. `cli-base` builds the same binary without a thread pool,
+# for packagers and sandboxes where spawning threads is unwelcome -- the atlas
+# it writes is byte-identical either way, so this trades only speed.
+cli = ["cli-base", "rayon"]
+cli-base = ["atlas", "image", "ttf-parser", "serde", "dep:clap"]
 
 # Parallel generation
 rayon = ["dep:rayon"]
@@ -62,7 +66,7 @@ proptest = "1.6"
 
 [[bin]]
 name = "fontdf"
-required-features = ["cli"]
+required-features = ["cli-base"]
 
 [lints.clippy]
 # Panic-free rule: these are hard errors in library code, not suggestions.
