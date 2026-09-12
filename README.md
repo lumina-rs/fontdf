@@ -58,8 +58,13 @@ atlas.save("my-font")?;
 let json = std::fs::read_to_string("my-font.json")?;
 let metadata: fontdf::AtlasMetadata = serde_json::from_str(&json)?;
 
+// Look a glyph up by the id a shaper gave you...
+let shaped = metadata.glyphs.iter().find(|g| g.glyph_id == shaped_id);
+// ...or by character, for text you laid out yourself
+let letter = metadata.glyphs.iter().find(|g| g.covers_char('A'));
+
 // Layout text
-for glyph in metadata.glyphs.iter().filter(|g| /* your text chars */) {
+for glyph in metadata.glyphs.iter().filter(|g| /* your text glyphs */) {
     // Position: multiply em-unit bounds by font size
     let x = pen_x + glyph.plane_bounds.left * font_size;
     let y = baseline_y + glyph.plane_bounds.bottom * font_size;
@@ -120,12 +125,20 @@ fontdf --font NotoSansCJK.otf \
 - `file:chars.txt` - Load characters from file
 - `unicode-range:4E00-9FFF` - Unicode range (hex)
 - `unicode-range:3040-309F,30A0-30FF` - Multiple ranges
+- `all-glyphs` - Every glyph in the font, ligatures and positional forms included
+- `glyphs:4,7,100-120` - Specific glyph ids (decimal)
+
+The character forms resolve through the font's `cmap`; the last two name glyphs
+directly, which is what a consumer that shapes its own text needs. Characters
+that share a glyph — U+0020 and U+00A0, U+002D and U+00AD — are packed once and
+the entry lists both codepoints.
 
 ## JSON Output Format
 
 ```json
 {
   "atlas": {
+    "version": 1,
     "format": "msdf",
     "sdf_range": 4.0,
     "em_size": 48.0,
@@ -140,20 +153,32 @@ fontdf --font NotoSansCJK.otf \
   },
   "glyphs": [
     {
-      "codepoint": 65,
+      "glyph_id": 36,
+      "codepoints": [65],
       "advance": 0.679,
       "plane_bounds": { "left": -0.013, "bottom": -0.030, "right": 0.694, "top": 0.740 },
       "atlas_bounds": { "left": 0.5, "bottom": 26.5, "right": 34.5, "top": 63.5 }
     }
   ],
   "kerning": [
-    { "first": 65, "second": 86, "advance": -0.05 }
+    { "first": 36, "second": 57, "advance": -0.05 }
   ]
 }
 ```
 
-### Understanding the Coordinates
+### Understanding the Fields
 
+- **glyph_id**: The key. Glyphs are identified the way a shaper identifies them,
+  because a ligature, a positional form or a stylistic alternate has no codepoint
+  pointing at it. Hand the atlas the ids HarfBuzz, rustybuzz, swash or parley
+  produced and look them up directly.
+- **codepoints**: Which characters reach this glyph, for a consumer doing its own
+  simple layout. A label, not a key: several codepoints commonly share a glyph,
+  and a glyph only shaping can select has none. Absent from the JSON when empty.
+- **kerning**: `first`/`second` are glyph ids. These tables are for simple layout;
+  anything with a real shaper applies kerning during shaping and ignores them.
+- **version**: Metadata layout. Version 1 keys by glyph id; a file with no
+  `version` field predates that and keys by codepoint.
 - **plane_bounds**: Glyph quad position in em units (multiply by font_size for pixels)
   - Origin is the pen position on baseline
   - `left/right` are horizontal offsets from pen
