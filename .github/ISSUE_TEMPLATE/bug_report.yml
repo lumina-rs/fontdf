@@ -1,0 +1,43 @@
+name: Bug report
+description: Wrong glyphs, packing failures, bad metrics, or a crash.
+labels: [bug]
+body:
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what you got
+      description: A PNG of the atlas, or the JSON metadata, beats a description. For a rendering artefact, say how you sampled the field.
+    validations:
+      required: true
+  - type: input
+    id: font
+    attributes:
+      label: Font
+      description: Name and version, ideally with a link. Bugs here are usually font-specific.
+      placeholder: Source Sans 3 3.052
+    validations:
+      required: true
+  - type: input
+    id: config
+    attributes:
+      label: Configuration
+      description: Format, size, range, and the charset or codepoints involved.
+      placeholder: MSDF, 48px, range 4, Latin-1
+    validations:
+      required: true
+  - type: dropdown
+    id: parallel
+    attributes:
+      label: Does it reproduce with `-j 1`?
+      description: Serial and parallel generation are meant to be byte-identical. If serial output is correct, that is a different and more serious bug.
+      options:
+        - "Yes — same output serially"
+        - "No — serial output is correct"
+        - "Not tested"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: fontdf version
+      description: Git commit or release.

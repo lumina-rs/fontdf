@@ -356,6 +356,10 @@ scripts/ab-compare.sh --cjk             # add the slower CJK pages
 
 It exits non-zero and names the configuration if any page or its metadata moved.
 
+## Contributing
+
+Bug reports and feature requests are welcome without a patch — open an [issue](https://github.com/lumina-rs/fontdf/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for what makes a distance-field bug reproducible, the invariants that keep output deterministic and exact, how to prove a change preserves output byte for byte, and the checks CI runs.
+
 ## AI built, human stewarded
 
 fontdf is written with AI, and stewarded by a person. Direction, architecture,
