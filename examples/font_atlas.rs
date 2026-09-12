@@ -48,9 +48,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Saved to output/font_atlas.json and output/font_atlas_0.png");
 
     // Show a sample glyph
-    if let Some(glyph) = atlas.get_glyph('A' as u32) {
+    if let Some(glyph) = atlas.get_glyph_for_char('A') {
         println!("\nSample glyph 'A':");
-        println!("  Codepoint: {}", glyph.codepoint);
+        println!("  Glyph id: {}", glyph.glyph_id);
+        println!("  Codepoints: {:?}", glyph.codepoints);
         println!("  Advance: {:.3} em", glyph.advance);
         println!(
             "  Plane bounds: left={:.3}, bottom={:.3}, right={:.3}, top={:.3}",

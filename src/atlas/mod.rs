@@ -23,7 +23,8 @@ pub mod generator;
 pub mod types;
 
 // Re-export types
-pub use generator::{Charset, FontAtlasGenerator, GeneratedAtlas};
+pub use generator::{Charset, FontAtlasGenerator, GeneratedAtlas, GlyphRequest};
 pub use types::{
-    AtlasBounds, AtlasInfo, AtlasMetadata, FontMetricsEm, KerningPairEm, PackedGlyph, PageInfo,
+    ATLAS_FORMAT_VERSION, AtlasBounds, AtlasInfo, AtlasMetadata, FontMetricsEm, KerningPairEm,
+    PackedGlyph, PageInfo,
 };

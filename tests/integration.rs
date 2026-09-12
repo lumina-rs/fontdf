@@ -278,7 +278,7 @@ fn test_font_atlas_generator_basic() {
     assert!(!metadata.atlas.pages.is_empty());
 
     // Check glyph data
-    let glyph_a = metadata.glyphs.iter().find(|g| g.codepoint == 'A' as u32);
+    let glyph_a = metadata.glyphs.iter().find(|g| g.covers_char('A'));
     assert!(glyph_a.is_some(), "Glyph A should be present");
     let glyph_a = glyph_a.unwrap();
     assert!(glyph_a.advance > 0.0, "Advance should be positive");
@@ -326,7 +326,7 @@ fn test_font_atlas_generator_ascii() {
     assert!(metadata.glyphs.len() >= 90, "Should have most ASCII glyphs");
 
     // Verify space glyph exists but has zero-size bounds
-    let space = metadata.glyphs.iter().find(|g| g.codepoint == ' ' as u32);
+    let space = metadata.glyphs.iter().find(|g| g.covers_char(' '));
     assert!(space.is_some(), "Space glyph should be present");
     let space = space.unwrap();
     assert!(space.advance > 0.0, "Space should have advance");
@@ -526,11 +526,7 @@ fn test_plane_bounds_values() {
         .expect("atlas generation should succeed");
 
     let metadata = atlas.metadata();
-    let glyph = metadata
-        .glyphs
-        .iter()
-        .find(|g| g.codepoint == 'A' as u32)
-        .unwrap();
+    let glyph = metadata.glyphs.iter().find(|g| g.covers_char('A')).unwrap();
 
     // Plane bounds should be in em units (roughly 0-1 range for most glyphs)
     let pb = &glyph.plane_bounds;
@@ -553,11 +549,7 @@ fn test_atlas_bounds_values() {
         .expect("atlas generation should succeed");
 
     let metadata = atlas.metadata();
-    let glyph = metadata
-        .glyphs
-        .iter()
-        .find(|g| g.codepoint == 'A' as u32)
-        .unwrap();
+    let glyph = metadata.glyphs.iter().find(|g| g.covers_char('A')).unwrap();
 
     // Atlas bounds should be in pixels
     let ab = &glyph.atlas_bounds;
@@ -567,4 +559,234 @@ fn test_atlas_bounds_values() {
     assert!(ab.top > ab.bottom, "Top should be > bottom");
     assert!(ab.right <= 512.0, "Right should fit in atlas");
     assert!(ab.top <= 512.0, "Top should fit in atlas");
+}
+
+/// Two codepoints reaching one glyph must produce one atlas entry carrying both.
+///
+/// Source Sans 3 maps U+0020/U+00A0 onto one glyph and U+002D/U+00AD onto
+/// another, so Latin-1 asks for 191 characters and gets 189 glyphs. Before the
+/// atlas was keyed by glyph id this rasterized the hyphen twice and put two rows
+/// under what is now one key.
+#[test]
+fn latin1_collapses_characters_that_share_a_glyph() {
+    let face = Face::parse(SOURCE_SANS, 0).expect("failed to parse Source Sans");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_format(DistanceFieldFormat::Msdf)
+        .with_em_size(24.0)
+        .with_max_size(1024, 1024)
+        .with_kerning(false)
+        .generate(&font_source, Charset::Latin1)
+        .expect("atlas generation should succeed");
+
+    let glyphs = &atlas.metadata().glyphs;
+    assert_eq!(glyphs.len(), 189, "191 Latin-1 characters, 189 glyphs");
+
+    let mut ids: Vec<u16> = glyphs.iter().map(|g| g.glyph_id).collect();
+    ids.sort_unstable();
+    let unique = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), unique, "glyph id is the key; it cannot repeat");
+
+    let space = atlas.get_glyph_for_char(' ').expect("space is packed");
+    assert_eq!(space.codepoints, vec![0x20, 0xA0]);
+    assert_eq!(
+        atlas.get_glyph_for_char('\u{00A0}').map(|g| g.glyph_id),
+        Some(space.glyph_id),
+        "the no-break space resolves to the same entry"
+    );
+
+    let hyphen = atlas.get_glyph_for_char('-').expect("hyphen is packed");
+    assert_eq!(hyphen.codepoints, vec![0x2D, 0xAD]);
+    assert!(
+        hyphen.has_outline(),
+        "the hyphen is drawn, unlike the space"
+    );
+}
+
+/// ASCII has no two characters sharing a glyph in any of the fixture fonts, so
+/// the codepoint list on every entry is a single character and the entry count
+/// is the character count. This is the control for the test above.
+#[test]
+fn ascii_entries_are_one_character_each() {
+    let face = Face::parse(SOURCE_SANS, 0).expect("failed to parse Source Sans");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_em_size(24.0)
+        .with_kerning(false)
+        .generate(&font_source, Charset::Ascii)
+        .expect("atlas generation should succeed");
+
+    let glyphs = &atlas.metadata().glyphs;
+    assert_eq!(glyphs.len(), 95);
+    for glyph in glyphs {
+        assert_eq!(
+            glyph.codepoints.len(),
+            1,
+            "glyph {} carries {:?}",
+            glyph.glyph_id,
+            glyph.codepoints
+        );
+    }
+}
+
+/// Kerning pairs name glyph ids, and those ids are the ones the atlas packed.
+#[test]
+fn kerning_pairs_are_keyed_by_glyph_id() {
+    let face = Face::parse(SOURCE_SANS, 0).expect("failed to parse Source Sans");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_em_size(24.0)
+        .with_kerning(true)
+        .generate(&font_source, Charset::Custom(vec!['A', 'V', 'T', 'o']))
+        .expect("atlas generation should succeed");
+
+    let metadata = atlas.metadata();
+    assert!(!metadata.kerning.is_empty(), "Source Sans kerns these");
+
+    let packed: Vec<u16> = metadata.glyphs.iter().map(|g| g.glyph_id).collect();
+    for pair in &metadata.kerning {
+        assert!(packed.contains(&pair.first), "pair names a packed glyph");
+        assert!(packed.contains(&pair.second), "pair names a packed glyph");
+    }
+
+    // A/V is the textbook pair; it must be findable by the ids the font uses.
+    let a = face.glyph_index('A').expect("A is in the font").0;
+    let v = face.glyph_index('V').expect("V is in the font").0;
+    let av = metadata
+        .kerning
+        .iter()
+        .find(|k| k.first == a && k.second == v)
+        .expect("A/V should kern");
+    assert!(av.advance < 0.0, "A/V tightens");
+}
+
+/// A glyph no `cmap` reaches is exactly what a shaper selects and what the
+/// codepoint-keyed atlas could not express. JetBrains Mono has plenty.
+#[test]
+fn glyph_charset_packs_a_glyph_no_character_names() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let mapped: std::collections::HashSet<u16> = (0..=char::MAX as u32)
+        .filter_map(char::from_u32)
+        .filter_map(|c| face.glyph_index(c))
+        .map(|g| g.0)
+        .collect();
+    let unmapped = (1..face.number_of_glyphs())
+        .find(|id| !mapped.contains(id))
+        .expect("a font this size has glyphs only shaping can select");
+
+    let a = face.glyph_index('A').expect("A is in the font").0;
+    let atlas = FontAtlasGenerator::new()
+        .with_em_size(24.0)
+        .with_kerning(false)
+        .generate(&font_source, Charset::Glyphs(vec![unmapped, a]))
+        .expect("atlas generation should succeed");
+
+    let glyphs = &atlas.metadata().glyphs;
+    assert_eq!(glyphs.len(), 2);
+
+    let shaped = atlas
+        .get_glyph(unmapped)
+        .expect("requested glyph is packed");
+    assert!(
+        shaped.codepoints.is_empty(),
+        "no character reaches glyph {}",
+        unmapped
+    );
+
+    let letter = atlas.get_glyph(a).expect("A is packed");
+    assert_eq!(letter.codepoints, vec!['A' as u32]);
+}
+
+/// `AllGlyphs` asks for every id in the font, which is what a consumer doing its
+/// own shaping wants and what no charset could express before. Resolution only:
+/// rasterizing 1754 glyphs is not what this is checking.
+#[test]
+fn all_glyphs_requests_the_whole_font() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let requested = Charset::AllGlyphs.resolve(&font_source);
+
+    assert_eq!(requested.len(), face.number_of_glyphs() as usize);
+    assert!(
+        requested.iter().any(|r| r.codepoints.is_empty()),
+        "some glyphs are unreachable by character"
+    );
+    assert!(
+        requested.iter().any(|r| !r.codepoints.is_empty()),
+        "and some are labelled from the cmap"
+    );
+}
+
+/// Every `cmap` entry must agree with a `glyph_id` lookup, since the labels on a
+/// glyph-id charset come from the walk and the rest of the pipeline from the
+/// lookup. Two subtables can disagree about a codepoint; the walk defers.
+#[test]
+fn cmap_walk_agrees_with_character_lookup() {
+    use fontdf::font::FontSource;
+
+    for (name, data) in [
+        ("JetBrains Mono", JETBRAINS_MONO),
+        ("Source Sans 3", SOURCE_SANS),
+        ("Source Code Pro", SOURCE_CODE_PRO),
+    ] {
+        let face = Face::parse(data, 0).unwrap_or_else(|_| panic!("failed to parse {}", name));
+        let font_source = TtfFontSource::new(&face);
+
+        let entries = font_source.cmap_entries();
+        assert!(!entries.is_empty(), "{} has a cmap", name);
+
+        for (codepoint, glyph_id) in entries {
+            let c = char::from_u32(codepoint).expect("walk yields only characters");
+            assert_eq!(
+                font_source.glyph_id(c),
+                Some(glyph_id),
+                "{}: U+{:04X} disagrees",
+                name,
+                codepoint
+            );
+        }
+    }
+}
+
+/// The metadata says which layout it is written in, so a loader can tell a
+/// glyph-id atlas from a codepoint-keyed one rather than guessing from fields.
+#[cfg(feature = "serde")]
+#[test]
+fn metadata_declares_its_format_version() {
+    let face = Face::parse(JETBRAINS_MONO, 0).expect("failed to parse JetBrains Mono");
+    let font_source = TtfFontSource::new(&face);
+
+    let atlas = FontAtlasGenerator::new()
+        .with_em_size(24.0)
+        .generate(&font_source, Charset::Custom(vec!['A']))
+        .expect("atlas generation should succeed");
+
+    assert_eq!(
+        atlas.metadata().atlas.version,
+        fontdf::atlas::ATLAS_FORMAT_VERSION
+    );
+
+    let json = atlas
+        .metadata()
+        .to_json_pretty()
+        .expect("serialization failed");
+    assert!(json.contains("\"version\""), "version is written out");
+    assert!(json.contains("\"glyph_id\""), "glyphs are keyed by id");
+
+    // An atlas written before the version field deserializes as version 0.
+    let legacy = json.replacen(
+        &format!("\"version\": {},", fontdf::atlas::ATLAS_FORMAT_VERSION),
+        "",
+        1,
+    );
+    let parsed: fontdf::atlas::AtlasMetadata =
+        serde_json::from_str(&legacy).expect("a missing version must not be fatal");
+    assert_eq!(parsed.atlas.version, 0);
 }

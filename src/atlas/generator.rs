@@ -38,14 +38,31 @@ use super::types::{
 
 /// Internal data structure for glyph generation.
 struct GlyphGenData {
-    codepoint: u32,
     glyph_id: u16,
+    codepoints: Vec<u32>,
     advance_em: f32,
     bitmap: Bitmap,
     plane_bounds: PlaneBounds,
 }
 
+/// One glyph a [`Charset`] asks a font for, with the characters that reach it.
+///
+/// The atlas is keyed by glyph id, so this is what a charset resolves to before
+/// anything is rasterized: one entry per distinct glyph, never one per character.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlyphRequest {
+    /// The glyph to rasterize.
+    pub glyph_id: u16,
+    /// Codepoints that map to it, ascending for a glyph-id charset and in
+    /// charset order for a character one. Empty for a glyph no `cmap` reaches.
+    pub codepoints: Vec<u32>,
+}
+
 /// Character set specification for atlas generation.
+///
+/// The character variants resolve through the font's `cmap`; the glyph variants
+/// name glyphs directly, which is what a consumer that shapes its own text needs
+/// — a ligature or a positional form has no codepoint to ask for it by.
 #[derive(Debug, Clone, Default)]
 pub enum Charset {
     /// ASCII printable characters (32-126)
@@ -57,6 +74,10 @@ pub enum Charset {
     Custom(Vec<char>),
     /// Unicode ranges (inclusive)
     Ranges(Vec<std::ops::RangeInclusive<char>>),
+    /// Specific glyph ids. Ids the font does not have are dropped.
+    Glyphs(Vec<u16>),
+    /// Every glyph in the font, `.notdef` included.
+    AllGlyphs,
 }
 
 impl Charset {
@@ -65,6 +86,9 @@ impl Charset {
     /// Duplicates are removed and first-seen order is preserved, so overlapping
     /// ranges (`unicode-range:0020-00FF,00A0-024F`) or a repeated character in a
     /// custom string cannot produce two atlas entries for the same codepoint.
+    ///
+    /// The glyph-id variants name no characters and return an empty list; ask
+    /// [`resolve`](Self::resolve) instead for what a charset actually requests.
     pub fn chars(&self) -> Vec<char> {
         let raw: Vec<char> = match self {
             Charset::Ascii => (' '..='~').collect(),
@@ -73,16 +97,82 @@ impl Charset {
                 .collect(),
             Charset::Custom(chars) => chars.clone(),
             Charset::Ranges(ranges) => ranges.iter().flat_map(|r| r.clone()).collect(),
+            Charset::Glyphs(_) | Charset::AllGlyphs => Vec::new(),
         };
 
         let mut seen = std::collections::HashSet::with_capacity(raw.len());
         raw.into_iter().filter(|c| seen.insert(*c)).collect()
     }
 
+    /// Resolve this charset against a font into the glyphs to rasterize.
+    ///
+    /// Deduplicated by glyph id, because that is the atlas key: U+0020 and
+    /// U+00A0 are one glyph in most fonts, as are U+002D and U+00AD, and
+    /// rasterizing either twice would put two rows under one key and waste the
+    /// page area to boot. Both codepoints survive on the entry's
+    /// [`codepoints`](GlyphRequest::codepoints).
+    ///
+    /// Order is first-seen: charset order for the character variants, ascending
+    /// glyph id for [`AllGlyphs`](Self::AllGlyphs). Packing follows this order,
+    /// so it is what fixes the atlas layout.
+    pub fn resolve(&self, font: &impl FontSource) -> Vec<GlyphRequest> {
+        match self {
+            Charset::Glyphs(ids) => label_glyphs(font, ids.iter().copied()),
+            Charset::AllGlyphs => label_glyphs(font, 0..font.glyph_count()),
+            _ => {
+                let mut requests: Vec<GlyphRequest> = Vec::new();
+                let mut position: HashMap<u16, usize> = HashMap::new();
+
+                for c in self.chars() {
+                    let Some(glyph_id) = font.glyph_id(c) else {
+                        continue;
+                    };
+                    match position.get(&glyph_id).and_then(|&i| requests.get_mut(i)) {
+                        Some(existing) => existing.codepoints.push(c as u32),
+                        None => {
+                            position.insert(glyph_id, requests.len());
+                            requests.push(GlyphRequest {
+                                glyph_id,
+                                codepoints: vec![c as u32],
+                            });
+                        }
+                    }
+                }
+
+                requests
+            }
+        }
+    }
+
     /// Create a charset from a string of characters.
     pub fn from_string(s: &str) -> Self {
         Charset::Custom(s.chars().collect())
     }
+}
+
+/// Attach the codepoints that reach each of `ids`, dropping ids the font lacks.
+///
+/// A glyph only shaping can select keeps an empty codepoint list rather than
+/// being dropped: it is exactly the glyph a glyph-id charset exists to reach.
+fn label_glyphs(font: &impl FontSource, ids: impl Iterator<Item = u16>) -> Vec<GlyphRequest> {
+    let mut by_glyph: HashMap<u16, Vec<u32>> = HashMap::new();
+    for (codepoint, glyph_id) in font.cmap_entries() {
+        by_glyph.entry(glyph_id).or_default().push(codepoint);
+    }
+
+    let glyph_count = font.glyph_count();
+    let mut seen = std::collections::HashSet::new();
+    ids.filter(|id| *id < glyph_count && seen.insert(*id))
+        .map(|glyph_id| {
+            let mut codepoints = by_glyph.get(&glyph_id).cloned().unwrap_or_default();
+            // `cmap_entries` promises no order; the atlas should not inherit one.
+            codepoints.sort_unstable();
+            GlyphRequest {
+                glyph_id,
+                codepoints,
+            }
+        })
+        .collect()
 }
 
 /// Font atlas generator with builder pattern.
@@ -176,7 +266,7 @@ impl FontAtlasGenerator {
 
     /// Generate an atlas from a font source and character set.
     pub fn generate(&self, font: &impl FontSource, charset: Charset) -> Result<GeneratedAtlas> {
-        let chars = charset.chars();
+        let requests = charset.resolve(font);
         let metrics = font.metrics();
         let units_per_em = font.units_per_em() as f32;
 
@@ -193,15 +283,15 @@ impl FontAtlasGenerator {
         #[cfg(feature = "rayon")]
         let glyph_data: Vec<GlyphGenData> = {
             use rayon::prelude::*;
-            chars
+            requests
                 .par_iter()
-                .filter_map(|c| self.generate_one(font, &generator, *c, units_per_em))
+                .filter_map(|request| self.generate_one(font, &generator, request, units_per_em))
                 .collect()
         };
         #[cfg(not(feature = "rayon"))]
-        let glyph_data: Vec<GlyphGenData> = chars
+        let glyph_data: Vec<GlyphGenData> = requests
             .iter()
-            .filter_map(|c| self.generate_one(font, &generator, *c, units_per_em))
+            .filter_map(|request| self.generate_one(font, &generator, request, units_per_em))
             .collect();
 
         // Second pass: pack all glyphs
@@ -277,7 +367,8 @@ impl FontAtlasGenerator {
                     .unwrap_or_default();
 
                 PackedGlyph {
-                    codepoint: data.codepoint,
+                    glyph_id: data.glyph_id,
+                    codepoints: data.codepoints.clone(),
                     advance: data.advance_em,
                     plane_bounds: data.plane_bounds,
                     atlas_bounds,
@@ -295,6 +386,7 @@ impl FontAtlasGenerator {
 
         let metadata = AtlasMetadata {
             atlas: AtlasInfo {
+                version: super::types::ATLAS_FORMAT_VERSION,
                 format: format_str.to_string(),
                 sdf_range: self.range,
                 em_size: self.em_size,
@@ -308,18 +400,18 @@ impl FontAtlasGenerator {
         Ok(GeneratedAtlas { pages, metadata })
     }
 
-    /// Generate the bitmap and metadata for a single character.
+    /// Generate the bitmap and metadata for a single glyph.
     ///
-    /// Returns `None` when the font has no glyph for `c`, or when it has an
-    /// outline but no bounding box (nothing to rasterize into).
+    /// Returns `None` when the glyph has an outline but no bounding box, so
+    /// there is nothing to rasterize into.
     fn generate_one(
         &self,
         font: &impl FontSource,
         generator: &MsdfGenerator,
-        c: char,
+        request: &GlyphRequest,
         units_per_em: f32,
     ) -> Option<GlyphGenData> {
-        let glyph_id = font.glyph_id(c)?;
+        let glyph_id = request.glyph_id;
 
         let advance_em = font
             .advance(glyph_id)
@@ -333,8 +425,8 @@ impl FontAtlasGenerator {
         let Some(mut shape) = font.outline(glyph_id) else {
             // Glyph with no outline (e.g., space)
             return Some(GlyphGenData {
-                codepoint: c as u32,
                 glyph_id,
+                codepoints: request.codepoints.clone(),
                 advance_em,
                 bitmap: Bitmap::new(0, 0, self.format),
                 plane_bounds: PlaneBounds::default(),
@@ -354,8 +446,8 @@ impl FontAtlasGenerator {
             generator.generate_glyph(&mut shape, bounds, self.em_size, self.range, self.format);
 
         Some(GlyphGenData {
-            codepoint: c as u32,
             glyph_id,
+            codepoints: request.codepoints.clone(),
             advance_em,
             bitmap: result.bitmap,
             plane_bounds: result.plane_bounds,
@@ -369,12 +461,11 @@ impl FontAtlasGenerator {
         glyphs: &[(GlyphGenData, Option<PackedRect>)],
         units_per_em: f32,
     ) -> Vec<KerningPairEm> {
-        // Where each glyph sits in the atlas, by glyph id. Two codepoints can map
-        // to the same glyph (a no-break space and a space, say), so this is a list
-        // per glyph rather than a single position.
-        let mut positions: HashMap<u16, Vec<usize>> = HashMap::new();
+        // Where each glyph sits in the atlas. The charset resolved to one entry
+        // per glyph id, so a single position each.
+        let mut positions: HashMap<u16, usize> = HashMap::new();
         for (index, (data, _)) in glyphs.iter().enumerate() {
-            positions.entry(data.glyph_id).or_default().push(index);
+            positions.insert(data.glyph_id, index);
         }
 
         // Ask for the pairs among these glyphs in one go. The font source decides
@@ -384,36 +475,25 @@ impl FontAtlasGenerator {
         unique_ids.sort_unstable();
         let pairs = font.kerning_pairs(&unique_ids);
 
-        // Expand back to codepoints and put the pairs in charset order, which is
-        // the order a pair-per-combination scan would have produced.
+        // The pairs are already in glyph-id space, so nothing is converted; they
+        // are only put in atlas order, which `kerning_pairs` does not promise.
         let mut ordered: Vec<(usize, usize, KerningPairEm)> = Vec::with_capacity(pairs.len());
         for pair in pairs {
-            let (Some(lefts), Some(rights)) =
+            let (Some(&left_index), Some(&right_index)) =
                 (positions.get(&pair.left), positions.get(&pair.right))
             else {
                 continue;
             };
 
-            for (left_index, right_index) in lefts
-                .iter()
-                .flat_map(|&l| rights.iter().map(move |&r| (l, r)))
-            {
-                let (Some((left, _)), Some((right, _))) =
-                    (glyphs.get(left_index), glyphs.get(right_index))
-                else {
-                    continue;
-                };
-
-                ordered.push((
-                    left_index,
-                    right_index,
-                    KerningPairEm {
-                        first: left.codepoint,
-                        second: right.codepoint,
-                        advance: pair.value as f32 / units_per_em,
-                    },
-                ));
-            }
+            ordered.push((
+                left_index,
+                right_index,
+                KerningPairEm {
+                    first: pair.left,
+                    second: pair.right,
+                    advance: pair.value as f32 / units_per_em,
+                },
+            ));
         }
 
         ordered.sort_unstable_by_key(|&(left, right, _)| (left, right));
@@ -449,12 +529,18 @@ impl GeneratedAtlas {
         &mut self.metadata
     }
 
-    /// Look up a glyph by codepoint.
-    pub fn get_glyph(&self, codepoint: u32) -> Option<&PackedGlyph> {
-        self.metadata
-            .glyphs
-            .iter()
-            .find(|g| g.codepoint == codepoint)
+    /// Look up a glyph by glyph id.
+    pub fn get_glyph(&self, glyph_id: u16) -> Option<&PackedGlyph> {
+        self.metadata.glyphs.iter().find(|g| g.glyph_id == glyph_id)
+    }
+
+    /// Look up the glyph a character was packed under.
+    ///
+    /// Only finds characters the charset actually asked for: a glyph-id charset
+    /// labels its glyphs from the `cmap`, but one built from
+    /// [`Charset::Custom`] knows nothing about characters left out of it.
+    pub fn get_glyph_for_char(&self, c: char) -> Option<&PackedGlyph> {
+        self.metadata.glyphs.iter().find(|g| g.covers_char(c))
     }
 
     /// Save atlas to files.
@@ -607,6 +693,67 @@ fn scale_edge(edge: &crate::math::EdgeSegment, scale: f32) -> crate::math::EdgeS
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::{Rect, Shape};
+    use crate::metrics::FontMetrics;
+
+    /// A font with no outlines, defined entirely by its character map. What a
+    /// charset resolves to is a `cmap` question, so that is all this supplies.
+    struct StubFont {
+        glyph_count: u16,
+        cmap: Vec<(u32, u16)>,
+    }
+
+    impl FontSource for StubFont {
+        fn metrics(&self) -> FontMetrics {
+            FontMetrics {
+                units_per_em: 1000,
+                ascender: 800,
+                descender: -200,
+                line_gap: 0,
+                cap_height: None,
+                x_height: None,
+                underline: None,
+                strikeout: None,
+            }
+        }
+        fn units_per_em(&self) -> u16 {
+            1000
+        }
+        fn glyph_id(&self, c: char) -> Option<u16> {
+            self.cmap
+                .iter()
+                .find(|(codepoint, _)| *codepoint == c as u32)
+                .map(|&(_, glyph_id)| glyph_id)
+        }
+        fn glyph_count(&self) -> u16 {
+            self.glyph_count
+        }
+        fn cmap_entries(&self) -> Vec<(u32, u16)> {
+            self.cmap.clone()
+        }
+        fn advance(&self, _: u16) -> Option<u16> {
+            Some(500)
+        }
+        fn bounds(&self, _: u16) -> Option<Rect> {
+            None
+        }
+        fn outline(&self, _: u16) -> Option<Shape> {
+            None
+        }
+        fn kerning(&self, _: u16, _: u16) -> Option<i16> {
+            None
+        }
+    }
+
+    /// Space/no-break space and hyphen/soft-hyphen as Source Sans 3, Source
+    /// Serif 4 and Noto Sans JP actually map them.
+    fn shared_glyph_font() -> StubFont {
+        StubFont {
+            glyph_count: 40,
+            // Deliberately not in codepoint order: `cmap_entries` promises none.
+            cmap: vec![(0x41, 36), (0xAD, 14), (0x20, 1), (0x2D, 14), (0xA0, 1)],
+        }
+    }
 
     #[test]
     fn test_charset_ascii() {
@@ -643,6 +790,130 @@ mod tests {
         assert_eq!(ascii.len(), 95);
         let unique: std::collections::HashSet<char> = ascii.iter().copied().collect();
         assert_eq!(unique.len(), ascii.len());
+    }
+
+    /// Two codepoints on one glyph must produce one atlas entry carrying both,
+    /// not two entries under the same key. This is what keys the atlas.
+    #[test]
+    fn resolve_deduplicates_shared_glyphs() {
+        let font = shared_glyph_font();
+        let charset = Charset::Custom(vec![' ', '\u{00A0}', '-', '\u{00AD}', 'A']);
+
+        let resolved = charset.resolve(&font);
+
+        assert_eq!(
+            resolved,
+            vec![
+                GlyphRequest {
+                    glyph_id: 1,
+                    codepoints: vec![0x20, 0xA0]
+                },
+                GlyphRequest {
+                    glyph_id: 14,
+                    codepoints: vec![0x2D, 0xAD]
+                },
+                GlyphRequest {
+                    glyph_id: 36,
+                    codepoints: vec![0x41]
+                },
+            ]
+        );
+    }
+
+    /// Order is first-seen by glyph, not by codepoint: packing follows it, so a
+    /// charset whose duplicates arrive in a different order must not relayout
+    /// the atlas around them.
+    #[test]
+    fn resolve_orders_by_first_character_that_reached_the_glyph() {
+        let font = shared_glyph_font();
+        let charset = Charset::Custom(vec!['\u{00AD}', 'A', '-', ' ']);
+
+        let ids: Vec<u16> = charset
+            .resolve(&font)
+            .into_iter()
+            .map(|request| request.glyph_id)
+            .collect();
+
+        assert_eq!(ids, vec![14, 36, 1]);
+    }
+
+    #[test]
+    fn resolve_skips_characters_the_font_lacks() {
+        let font = shared_glyph_font();
+        let charset = Charset::Custom(vec!['A', 'Z', 'B']);
+
+        let resolved = charset.resolve(&font);
+
+        assert_eq!(resolved.len(), 1, "only A is in this font");
+        assert_eq!(resolved.first().map(|r| r.glyph_id), Some(36));
+    }
+
+    /// The point of the glyph variants: a glyph no `cmap` reaches -- a ligature,
+    /// a positional form, a stylistic alternate -- is requestable, and arrives
+    /// labelled with nothing rather than being dropped for having no codepoint.
+    #[test]
+    fn glyph_charset_reaches_glyphs_no_codepoint_names() {
+        let font = StubFont {
+            glyph_count: 8,
+            cmap: vec![(0x66, 3), (0x69, 4)], // 'f' and 'i'; the fi ligature is 7
+        };
+
+        let resolved = Charset::Glyphs(vec![7, 3]).resolve(&font);
+
+        assert_eq!(
+            resolved,
+            vec![
+                GlyphRequest {
+                    glyph_id: 7,
+                    codepoints: Vec::new()
+                },
+                GlyphRequest {
+                    glyph_id: 3,
+                    codepoints: vec![0x66]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn glyph_charset_drops_ids_past_the_end_and_repeats() {
+        let font = StubFont {
+            glyph_count: 8,
+            cmap: vec![(0x66, 3)],
+        };
+
+        let ids: Vec<u16> = Charset::Glyphs(vec![3, 8, 3, 100, 5])
+            .resolve(&font)
+            .into_iter()
+            .map(|request| request.glyph_id)
+            .collect();
+
+        assert_eq!(ids, vec![3, 5], "8 is one past the last valid id");
+    }
+
+    #[test]
+    fn all_glyphs_is_every_id_in_ascending_order() {
+        let font = shared_glyph_font();
+
+        let resolved = Charset::AllGlyphs.resolve(&font);
+
+        assert_eq!(resolved.len(), 40);
+        let ids: Vec<u16> = resolved.iter().map(|r| r.glyph_id).collect();
+        assert_eq!(ids, (0..40).collect::<Vec<u16>>());
+
+        // Labels come off the cmap, ascending, and most glyphs have none.
+        let space = resolved.get(1).expect("glyph 1 was requested");
+        assert_eq!(space.codepoints, vec![0x20, 0xA0]);
+        let unmapped = resolved.get(2).expect("glyph 2 was requested");
+        assert!(unmapped.codepoints.is_empty());
+    }
+
+    /// The glyph variants name no characters; `chars()` must say so rather than
+    /// quietly returning something a caller could mistake for the request.
+    #[test]
+    fn glyph_charsets_name_no_characters() {
+        assert!(Charset::AllGlyphs.chars().is_empty());
+        assert!(Charset::Glyphs(vec![1, 2]).chars().is_empty());
     }
 
     #[test]

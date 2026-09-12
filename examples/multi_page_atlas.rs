@@ -134,7 +134,10 @@ fn demo_with_ascii() -> Result<(), Box<dyn std::error::Error>> {
     let face = ttf_parser::Face::parse(&font_data, 0)?;
     let font_source = TtfFontSource::new(&face);
 
-    // Use Latin-1 charset with small pages to create multiple pages
+    // Use Latin-1 charset with small pages to create multiple pages.
+    // 191 characters resolve to fewer glyphs in most fonts: space and no-break
+    // space share one, as do hyphen and soft hyphen, and the atlas is keyed by
+    // glyph, so each pair is packed once.
     let charset = Charset::Latin1;
     let char_count = charset.chars().len();
 

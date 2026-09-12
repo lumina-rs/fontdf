@@ -84,8 +84,8 @@ pub mod atlas;
 // Re-export atlas types
 #[cfg(feature = "atlas")]
 pub use atlas::{
-    AtlasBounds, AtlasInfo, AtlasMetadata, Charset, FontAtlasGenerator, FontMetricsEm,
-    GeneratedAtlas, KerningPairEm, PackedGlyph, PageInfo,
+    ATLAS_FORMAT_VERSION, AtlasBounds, AtlasInfo, AtlasMetadata, Charset, FontAtlasGenerator,
+    FontMetricsEm, GeneratedAtlas, GlyphRequest, KerningPairEm, PackedGlyph, PageInfo,
 };
 
 #[cfg(feature = "cli")]

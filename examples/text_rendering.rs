@@ -61,20 +61,22 @@ impl<'a> TextLayout<'a> {
         let mut instances = Vec::new();
         let mut pen_x = x;
 
-        let mut prev_codepoint: Option<u32> = None;
+        // One glyph per character, which is all this example claims to do. A
+        // consumer with a shaper (rustybuzz, swash, parley) gets glyph ids and
+        // positions from it and looks them up by `glyph_id` directly, skipping
+        // both the character lookup and the kerning table below.
+        let mut prev_glyph: Option<u16> = None;
 
         for c in text.chars() {
-            let codepoint = c as u32;
-
             // Look up glyph
-            let Some(glyph) = self.find_glyph(codepoint) else {
+            let Some(glyph) = self.find_glyph(c) else {
                 // Unknown glyph, skip
                 continue;
             };
 
             // Apply kerning
-            if let Some(prev) = prev_codepoint {
-                if let Some(kern) = self.find_kerning(prev, codepoint) {
+            if let Some(prev) = prev_glyph {
+                if let Some(kern) = self.find_kerning(prev, glyph.glyph_id) {
                     pen_x += kern * font_size;
                 }
             }
@@ -103,20 +105,17 @@ impl<'a> TextLayout<'a> {
 
             // Advance pen position
             pen_x += glyph.advance * font_size;
-            prev_codepoint = Some(codepoint);
+            prev_glyph = Some(glyph.glyph_id);
         }
 
         instances
     }
 
-    fn find_glyph(&self, codepoint: u32) -> Option<&PackedGlyph> {
-        self.metadata
-            .glyphs
-            .iter()
-            .find(|g| g.codepoint == codepoint)
+    fn find_glyph(&self, c: char) -> Option<&PackedGlyph> {
+        self.metadata.glyphs.iter().find(|g| g.covers_char(c))
     }
 
-    fn find_kerning(&self, first: u32, second: u32) -> Option<f32> {
+    fn find_kerning(&self, first: u16, second: u16) -> Option<f32> {
         self.metadata
             .kerning
             .iter()

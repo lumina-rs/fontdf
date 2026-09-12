@@ -81,11 +81,29 @@ impl Default for AtlasBounds {
 }
 
 /// Complete glyph data for text rendering.
+///
+/// A glyph is identified by its [`glyph_id`](Self::glyph_id), not by a
+/// codepoint: shaping (HarfBuzz, rustybuzz, swash, parley) consumes a string and
+/// emits glyph ids, and a ligature, a positional form or a stylistic alternate
+/// has no codepoint pointing at it. See [`codepoints`](Self::codepoints) for the
+/// other direction.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PackedGlyph {
-    /// Unicode codepoint
-    pub codepoint: u32,
+    /// Glyph id within the font. The key for this entry.
+    pub glyph_id: u16,
+    /// Every codepoint in the requested charset that maps to this glyph, in
+    /// charset order.
+    ///
+    /// A label for consumers doing their own simple layout, not a key: several
+    /// codepoints commonly reach one glyph (U+0020 and U+00A0, U+002D and
+    /// U+00AD), and a glyph the `cmap` does not reach has none at all, which is
+    /// why this is a list and may be empty.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub codepoints: Vec<u32>,
     /// Horizontal advance in em units
     pub advance: f32,
     /// Quad positioning relative to pen/baseline (em units)
@@ -109,16 +127,27 @@ impl PackedGlyph {
     pub fn has_outline(&self) -> bool {
         self.atlas_bounds.width() > 0.0 && self.atlas_bounds.height() > 0.0
     }
+
+    /// Whether this glyph is the one the charset reached through `c`.
+    pub fn covers_char(&self, c: char) -> bool {
+        self.codepoints.contains(&(c as u32))
+    }
 }
 
 /// Kerning pair adjustment.
+///
+/// Both glyphs are named by glyph id, which is the space the `kern` and GPOS
+/// tables are written in; the extraction no longer converts outward.
+///
+/// These tables are for a consumer doing its own simple layout. Anything with a
+/// real shaper applies kerning during shaping and ignores them.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct KerningPairEm {
-    /// First glyph codepoint
-    pub first: u32,
-    /// Second glyph codepoint
-    pub second: u32,
+    /// First glyph id
+    pub first: u16,
+    /// Second glyph id
+    pub second: u16,
     /// Advance adjustment in em units (typically negative)
     pub advance: f32,
 }
@@ -155,10 +184,21 @@ impl AtlasMetadata {
     }
 }
 
+/// Metadata layout version written by this crate.
+///
+/// Version 1 keys glyphs and kerning pairs by glyph id. A file with no `version`
+/// field predates that and keys both by Unicode codepoint, so a loader that must
+/// read old atlases can tell the two apart; `serde` deserializes the missing
+/// field as 0.
+pub const ATLAS_FORMAT_VERSION: u32 = 1;
+
 /// Atlas format and page information.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AtlasInfo {
+    /// Metadata layout version; see [`ATLAS_FORMAT_VERSION`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub version: u32,
     /// Distance field format ("sdf", "msdf", "mtsdf")
     pub format: String,
     /// SDF range in pixels
@@ -248,21 +288,42 @@ mod tests {
     #[test]
     fn test_packed_glyph_has_outline() {
         let with_outline = PackedGlyph {
-            codepoint: 65,
+            glyph_id: 36,
+            codepoints: vec![65],
             advance: 0.5,
             plane_bounds: PlaneBounds::new(0.0, 0.0, 0.5, 0.7),
             atlas_bounds: AtlasBounds::new(0.0, 0.0, 32.0, 48.0),
             page: 0,
         };
         assert!(with_outline.has_outline());
+        assert!(with_outline.covers_char('A'));
+        assert!(!with_outline.covers_char('B'));
 
         let without_outline = PackedGlyph {
-            codepoint: 32, // space
+            glyph_id: 1,
+            codepoints: vec![32, 160], // space and no-break space share a glyph
             advance: 0.25,
             plane_bounds: PlaneBounds::default(),
             atlas_bounds: AtlasBounds::default(),
             page: 0,
         };
         assert!(!without_outline.has_outline());
+        assert!(without_outline.covers_char('\u{00A0}'));
+    }
+
+    /// A glyph a shaper selected has no codepoint at all; it must still be a
+    /// legal entry, and it must not claim to cover any character.
+    #[test]
+    fn glyph_without_codepoints_is_addressable() {
+        let ligature = PackedGlyph {
+            glyph_id: 2048,
+            codepoints: Vec::new(),
+            advance: 0.6,
+            plane_bounds: PlaneBounds::new(0.0, 0.0, 0.6, 0.7),
+            atlas_bounds: AtlasBounds::new(0.0, 0.0, 40.0, 48.0),
+            page: 0,
+        };
+        assert!(ligature.has_outline());
+        assert!(!ligature.covers_char('f'));
     }
 }
