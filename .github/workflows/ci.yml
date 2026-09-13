@@ -52,7 +52,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo install cargo-hack --locked
+      # Prebuilt binary. `cargo install` builds it from source whenever the
+      # rust-cache misses — a lockfile or toolchain change, or an eviction —
+      # and the tool then rides along in every cache entry it hits.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
       # Library and binaries. `--no-dev-deps` also strips example targets,
       # which is why they need the separate pass below.
       - run: cargo hack check --each-feature --no-dev-deps --exclude-all-features
@@ -105,9 +110,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo install cargo-deny --locked
+      # Prebuilt binaries, for the reason given on cargo-hack above.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit
       - run: cargo deny check
-      - run: cargo install cargo-audit --locked
       # Separate --db: cargo-audit's git can't reuse the advisory-db clone
       # cargo-deny (gix) just made at the shared default path.
       - run: cargo audit --db "$RUNNER_TEMP/advisory-db"
