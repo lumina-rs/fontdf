@@ -115,6 +115,11 @@ required-features = ["ttf-parser", "image"]
 name = "text_rendering"
 required-features = ["atlas", "ttf-parser", "image", "serde"]
 
+[lints.rust]
+# `forbid`, not `deny`: no `#[allow]` inside the crate can lift it, and the
+# table covers every target (examples, tests, benches), not just the library.
+unsafe_code = "forbid"
+
 [lints.clippy]
 # Panic-free rule: these are hard errors in library code, not suggestions.
 # Test and doc code opts out locally with #[allow].
