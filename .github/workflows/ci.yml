@@ -11,6 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       # cache-on-failure: the save step is skipped by default when a job
       # fails, so a run that builds from cold and then trips a lint throws the
       # whole build away and the next push starts cold again. Every job here
@@ -21,6 +23,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      # Formatting first: it builds nothing and needs no test fonts, so a
+      # misformatted push fails in seconds.
+      - run: cargo fmt --check
       # Test fixtures are git-ignored (OFL fonts, ~45 MB); the integration
       # tests include_bytes! them at compile time.
       - name: Cache test fonts
