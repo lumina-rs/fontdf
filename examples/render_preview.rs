@@ -6,7 +6,7 @@
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example render_preview --features "ttf-parser image"
+//! cargo run --example render_preview --features "skrifa image"
 //! ```
 
 // This example converts distances and channel values into display pixels
@@ -17,16 +17,16 @@
 use std::fs;
 
 use fontdf::core::median_u8;
-use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::skrifa_bridge::SkrifaShape;
 use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font
     let font_path = "tests/fonts/JetBrainsMono-Regular.ttf";
     let font_data = fs::read(font_path)
-        .map_err(|_| "Font not found. Run: curl -L -o tests/fonts/JetBrainsMono-Regular.ttf https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf")?;
+        .map_err(|_| "Font not found. Run: bash scripts/download-test-fonts.sh")?;
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
+    let font = skrifa::FontRef::new(&font_data)?;
 
     // Create output directory
     std::fs::create_dir_all("output")?;
@@ -35,9 +35,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate MSDF for letter 'R' (good test case with curves and sharp corners)
     println!("\n=== Generating 'R' ===");
-    let ttf_shape = TtfShape::from_char(&face, 'R').ok_or("Glyph 'R' not found")?;
+    let glyph_shape = SkrifaShape::from_char(&font, 'R').ok_or("Glyph 'R' not found")?;
 
-    let mut shape = ttf_shape.into_shape_scaled(128.0);
+    let mut shape = glyph_shape.into_shape_scaled(128.0);
 
     let config = MsdfConfig::new(128, 128)
         .with_range(8.0)
@@ -57,14 +57,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_at_scale(&result.bitmap, 4.0, "output/render_preview_R_4x.png")?;
 
     // Also save the raw MSDF
-    #[cfg(feature = "image")]
     {
         use image::{ImageBuffer, Rgb};
 
         let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
             result.bitmap.width(),
             result.bitmap.height(),
-            result.bitmap.data().to_vec(),
+            result.bitmap.data(),
         )
         .ok_or("Failed to create image buffer")?;
 
@@ -74,9 +73,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate MSDF for letter 'A' (test case for top clipping issue)
     println!("\n=== Generating 'A' ===");
-    let ttf_shape_a = TtfShape::from_char(&face, 'A').ok_or("Glyph 'A' not found")?;
+    let glyph_shape_a = SkrifaShape::from_char(&font, 'A').ok_or("Glyph 'A' not found")?;
 
-    let mut shape_a = ttf_shape_a.into_shape_scaled(128.0);
+    let mut shape_a = glyph_shape_a.into_shape_scaled(128.0);
 
     let result_a = generator.generate(&mut shape_a, &config);
 
@@ -92,14 +91,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_at_scale(&result_a.bitmap, 4.0, "output/render_preview_A_4x.png")?;
 
     // Also save the raw MSDF
-    #[cfg(feature = "image")]
     {
         use image::{ImageBuffer, Rgb};
 
         let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
             result_a.bitmap.width(),
             result_a.bitmap.height(),
-            result_a.bitmap.data().to_vec(),
+            result_a.bitmap.data(),
         )
         .ok_or("Failed to create image buffer")?;
 
@@ -109,9 +107,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Generate MSDF for letter 'x' (test case for crossing artifacts)
     println!("\n=== Generating 'x' ===");
-    let ttf_shape_x = TtfShape::from_char(&face, 'x').ok_or("Glyph 'x' not found")?;
+    let glyph_shape_x = SkrifaShape::from_char(&font, 'x').ok_or("Glyph 'x' not found")?;
 
-    let mut shape_x = ttf_shape_x.into_shape_scaled(128.0);
+    let mut shape_x = glyph_shape_x.into_shape_scaled(128.0);
 
     let result_x = generator.generate(&mut shape_x, &config);
 
@@ -125,14 +123,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_at_scale(&result_x.bitmap, 2.0, "output/render_preview_x_2x.png")?;
     render_at_scale(&result_x.bitmap, 4.0, "output/render_preview_x_4x.png")?;
 
-    #[cfg(feature = "image")]
     {
         use image::{ImageBuffer, Rgb};
 
         let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
             result_x.bitmap.width(),
             result_x.bitmap.height(),
-            result_x.bitmap.data().to_vec(),
+            result_x.bitmap.data(),
         )
         .ok_or("Failed to create image buffer")?;
 
@@ -149,55 +146,46 @@ fn render_at_scale(
     scale: f32,
     output_path: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(feature = "image")]
-    {
-        use image::{ImageBuffer, Luma};
+    use image::{ImageBuffer, Luma};
 
-        let output_width = (bitmap.width() as f32 * scale) as u32;
-        let output_height = (bitmap.height() as f32 * scale) as u32;
+    let output_width = (bitmap.width() as f32 * scale) as u32;
+    let output_height = (bitmap.height() as f32 * scale) as u32;
 
-        let mut output = ImageBuffer::new(output_width, output_height);
+    let mut output = ImageBuffer::new(output_width, output_height);
 
-        // Calculate screen pixel range for anti-aliasing
-        // This is typically: range * scale / output_size * bitmap_size
-        let screen_px_range = 8.0 * scale / output_width as f32 * bitmap.width() as f32;
+    // Calculate screen pixel range for anti-aliasing
+    // This is typically: range * scale / output_size * bitmap_size
+    let screen_px_range = 8.0 * scale / output_width as f32 * bitmap.width() as f32;
 
-        for y in 0..output_height {
-            for x in 0..output_width {
-                // Sample position in MSDF
-                let sx = (x as f32 + 0.5) / scale;
-                let sy = (y as f32 + 0.5) / scale;
+    for y in 0..output_height {
+        for x in 0..output_width {
+            // Sample position in MSDF
+            let sx = (x as f32 + 0.5) / scale;
+            let sy = (y as f32 + 0.5) / scale;
 
-                // Bilinear sample the MSDF
-                let (r, g, b) = sample_msdf_bilinear(bitmap, sx, sy);
+            // Bilinear sample the MSDF
+            let (r, g, b) = sample_msdf_bilinear(bitmap, sx, sy);
 
-                // Compute median
-                let median = median_u8(r, g, b);
+            // Compute median
+            let median = median_u8(r, g, b);
 
-                // Convert to signed distance (0..255 -> -range..+range)
-                let sd = (median as f32 - 128.0) / 128.0 * screen_px_range;
+            // Convert to signed distance (0..255 -> -range..+range)
+            let sd = (median as f32 - 128.0) / 128.0 * screen_px_range;
 
-                // Apply smoothstep for anti-aliasing
-                let alpha = smoothstep(-0.5, 0.5, sd);
+            // Apply smoothstep for anti-aliasing
+            let alpha = smoothstep(-0.5, 0.5, sd);
 
-                // Convert to grayscale
-                let value = (alpha * 255.0) as u8;
-                output.put_pixel(x, y, Luma([value]));
-            }
+            // Convert to grayscale
+            let value = (alpha * 255.0) as u8;
+            output.put_pixel(x, y, Luma([value]));
         }
-
-        output.save(output_path)?;
-        println!(
-            "Saved {}x{} preview to {}",
-            output_width, output_height, output_path
-        );
     }
 
-    #[cfg(not(feature = "image"))]
-    {
-        let _ = (bitmap, scale, output_path);
-        eprintln!("Rendering requires the 'image' feature");
-    }
+    output.save(output_path)?;
+    println!(
+        "Saved {}x{} preview to {}",
+        output_width, output_height, output_path
+    );
 
     Ok(())
 }

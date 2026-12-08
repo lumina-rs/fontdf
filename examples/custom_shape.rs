@@ -30,14 +30,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Save as PNG
-    #[cfg(feature = "image")]
     {
         use image::{ImageBuffer, Rgb};
 
         let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
             result.bitmap.width(),
             result.bitmap.height(),
-            result.bitmap.data().to_vec(),
+            result.bitmap.data(),
         )
         .ok_or("Failed to create image buffer")?;
 

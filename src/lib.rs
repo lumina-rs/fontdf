@@ -72,11 +72,11 @@ pub mod math;
 pub mod metrics;
 pub mod packing;
 
+#[cfg(feature = "skrifa")]
+pub mod skrifa_bridge;
+
 #[cfg(feature = "swash")]
 pub mod swash_bridge;
-
-#[cfg(feature = "ttf-parser")]
-pub mod ttf_parser_bridge;
 
 #[cfg(feature = "atlas")]
 pub mod atlas;
@@ -96,8 +96,8 @@ pub use crate::error::{Error, Result};
 
 // Re-export core types at crate root
 pub use crate::core::{
-    Bitmap, DistanceFieldFormat, GeneratedBitmap, GeneratedGlyph, MsdfConfig, MsdfGenerator,
-    PlaneBounds,
+    Bitmap, DistanceFieldFormat, ErrorCorrectionConfig, ErrorCorrectionMode, GeneratedBitmap,
+    GeneratedGlyph, MsdfConfig, MsdfGenerator, PlaneBounds,
 };
 
 pub use crate::math::{
@@ -113,8 +113,8 @@ pub use crate::metrics::{
 pub use font::FontSource;
 
 // Re-export font bridge types
+#[cfg(feature = "skrifa")]
+pub use skrifa_bridge::{FontFace, SkrifaFontSource, SkrifaShape};
+
 #[cfg(feature = "swash")]
 pub use swash_bridge::{SwashFontSource, SwashShape};
-
-#[cfg(feature = "ttf-parser")]
-pub use ttf_parser_bridge::{FontFace, TtfFontSource, TtfShape};

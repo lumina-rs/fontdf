@@ -6,23 +6,22 @@
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example glyph_bounds_test --features "ttf-parser image"
+//! cargo run --example glyph_bounds_test --features "skrifa image"
 //! ```
 
 use std::fs;
 
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 use fontdf::{DistanceFieldFormat, FontSource, MsdfGenerator};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font
     let font_path = "tests/fonts/JetBrainsMono-Regular.ttf";
-    let font_data = fs::read(font_path).map_err(|_| {
-        "Font not found. Run: curl -L -o tests/fonts/JetBrainsMono-Regular.ttf https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf"
-    })?;
+    let font_data = fs::read(font_path)
+        .map_err(|_| "Font not found. Run: bash scripts/download-test-fonts.sh")?;
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
-    let font_source = TtfFontSource::new(&face);
+    let font = skrifa::FontRef::new(&font_data)?;
+    let font_source = SkrifaFontSource::new(&font);
 
     std::fs::create_dir_all("output")?;
 
@@ -104,14 +103,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Save the rendered glyph
-        #[cfg(feature = "image")]
         {
             use image::{ImageBuffer, Rgba};
 
             let img: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(
                 result.bitmap.width(),
                 result.bitmap.height(),
-                result.bitmap.data().to_vec(),
+                result.bitmap.data(),
             )
             .ok_or("Failed to create image buffer")?;
 

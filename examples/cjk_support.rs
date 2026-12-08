@@ -6,7 +6,7 @@
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example cjk_support --features "ttf-parser image"
+//! cargo run --example cjk_support --features "skrifa image"
 //! ```
 //!
 //! Before running, download the CJK font:
@@ -16,8 +16,9 @@
 
 use std::fs;
 
-use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::skrifa_bridge::SkrifaShape;
 use fontdf::{DistanceFieldFormat, MsdfConfig, MsdfGenerator};
+use skrifa::MetadataProvider;
 
 /// Test characters from different CJK writing systems
 const CJK_TEST_CHARS: &[(char, &str)] = &[
@@ -45,10 +46,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let font_data = fs::read(font_path)
         .map_err(|_| "CJK font not found. Run: ./scripts/download-test-fonts.sh")?;
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
+    let font = skrifa::FontRef::new(&font_data)?;
+    let glyph_count = font
+        .metrics(
+            skrifa::instance::Size::unscaled(),
+            skrifa::instance::LocationRef::default(),
+        )
+        .glyph_count;
 
     println!("Testing CJK support with Noto Sans JP");
-    println!("Font has {} glyphs\n", face.number_of_glyphs());
+    println!("Font has {} glyphs\n", glyph_count);
 
     // Create output directory
     std::fs::create_dir_all("output/cjk")?;
@@ -65,17 +72,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         print!("{} - ", description);
 
         // Get glyph shape
-        let Some(ttf_shape) = TtfShape::from_char(&face, *ch) else {
+        let Some(glyph_shape) = SkrifaShape::from_char(&font, *ch) else {
             println!("MISSING (glyph not in font)");
             fail_count += 1;
             continue;
         };
 
         // Get contour count for complexity info
-        let contour_count = ttf_shape.contours().len();
+        let contour_count = glyph_shape.contours().len();
 
         // Convert to scaled shape
-        let mut shape = ttf_shape.into_shape_scaled(glyph_size as f32);
+        let mut shape = glyph_shape.into_shape_scaled(glyph_size as f32);
 
         // Generate MSDF (3-channel for sharp corners)
         let config = MsdfConfig::new(glyph_size, glyph_size)
@@ -85,7 +92,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let result = generator.generate(&mut shape, &config);
 
         // Save as PNG
-        #[cfg(feature = "image")]
         {
             use image::{ImageBuffer, Rgb};
 
@@ -99,17 +105,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let img: ImageBuffer<Rgb<u8>, _> = ImageBuffer::from_raw(
                 result.bitmap.width(),
                 result.bitmap.height(),
-                result.bitmap.data().to_vec(),
+                result.bitmap.data(),
             )
             .ok_or("Failed to create image buffer")?;
 
             img.save(&filename)?;
             println!("OK ({} contours) -> {}", contour_count, filename);
-        }
-
-        #[cfg(not(feature = "image"))]
-        {
-            println!("OK ({} contours)", contour_count);
         }
 
         success_count += 1;
@@ -122,18 +123,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Generate a combined preview showing all characters
-    #[cfg(feature = "image")]
-    {
-        generate_combined_preview(&face, &generator, glyph_size)?;
-    }
+    generate_combined_preview(&font, &generator, glyph_size)?;
 
     Ok(())
 }
 
 /// Generate a combined image showing all CJK test characters in a grid.
-#[cfg(feature = "image")]
 fn generate_combined_preview(
-    face: &ttf_parser::Face,
+    font: &skrifa::FontRef,
     generator: &MsdfGenerator,
     glyph_size: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -158,11 +155,11 @@ fn generate_combined_preview(
         let col = i % cols;
         let row = i / cols;
 
-        let Some(ttf_shape) = TtfShape::from_char(face, *ch) else {
+        let Some(glyph_shape) = SkrifaShape::from_char(font, *ch) else {
             continue;
         };
 
-        let mut shape = ttf_shape.into_shape_scaled(glyph_size as f32);
+        let mut shape = glyph_shape.into_shape_scaled(glyph_size as f32);
 
         let config = MsdfConfig::new(glyph_size, glyph_size)
             .with_range(4.0)

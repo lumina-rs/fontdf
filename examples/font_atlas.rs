@@ -1,27 +1,27 @@
 //! Font atlas generation example.
 //!
 //! This example shows how to generate an MSDF atlas for ASCII characters
-//! using the new FontAtlasGenerator API.
+//! using [`FontAtlasGenerator`].
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example font_atlas --features "ttf-parser image atlas serde"
+//! cargo run --example font_atlas --features "skrifa image atlas json"
 //! ```
 
 use std::fs;
 
 use fontdf::DistanceFieldFormat;
 use fontdf::atlas::{Charset, FontAtlasGenerator};
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load font
     let font_path = "tests/fonts/JetBrainsMono-Regular.ttf";
     let font_data = fs::read(font_path)
-        .map_err(|_| "Font not found. Run: curl -L -o tests/fonts/JetBrainsMono-Regular.ttf https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf")?;
+        .map_err(|_| "Font not found. Run: bash scripts/download-test-fonts.sh")?;
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
-    let font_source = TtfFontSource::new(&face);
+    let font = skrifa::FontRef::new(&font_data)?;
+    let font_source = SkrifaFontSource::new(&font);
 
     println!("Generating MSDF atlas for ASCII characters...");
 

@@ -20,8 +20,8 @@
 //!   so the two have to be read together.
 //!
 //! ```bash
-//! cargo run --release --example ec_quality --features "ttf-parser"
-//! cargo run --release --example ec_quality --features "ttf-parser" -- tests/fonts/InterVariable.ttf
+//! cargo run --release --example ec_quality --features "skrifa"
+//! cargo run --release --example ec_quality --features "skrifa" -- tests/fonts/InterVariable.ttf
 //! ```
 
 // Grid indices, texel counts and sample coordinates convert between f32, u32
@@ -35,7 +35,7 @@
     clippy::cast_possible_wrap
 )]
 
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 use fontdf::{Bitmap, DistanceFieldFormat, FontSource, MsdfConfig, MsdfGenerator, Point2, Shape};
 
 /// Supersampling factor per texel axis. 4 means each texel is probed 16 times.
@@ -124,8 +124,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for path in &paths {
         let data = std::fs::read(path)?;
-        let face = ttf_parser::Face::parse(&data, 0)?;
-        let font = TtfFontSource::new(&face);
+        let font_ref = skrifa::FontRef::new(&data)?;
+        let font = SkrifaFontSource::new(&font_ref);
 
         println!("\n{path}");
         println!(

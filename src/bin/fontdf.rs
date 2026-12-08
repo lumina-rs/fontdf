@@ -31,7 +31,7 @@ use std::process::ExitCode;
 use fontdf::atlas::FontAtlasGenerator;
 use fontdf::cli::Args;
 use fontdf::error::{Error, Result};
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 
 fn main() -> ExitCode {
     match run() {
@@ -62,10 +62,10 @@ fn run() -> Result<()> {
     let font_data = fs::read(&args.font).map_err(|e| Error::font_read(&args.font, e))?;
 
     // Parse font
-    let face = ttf_parser::Face::parse(&font_data, 0)
+    let font = skrifa::FontRef::new(&font_data)
         .map_err(|e| Error::font_parse_with_path(&args.font, e.to_string()))?;
 
-    let font_source = TtfFontSource::new(&face);
+    let font_source = SkrifaFontSource::new(&font);
 
     // Count the glyphs the charset actually asks for. Characters that share a
     // glyph count once, which is also how many entries the atlas will have.

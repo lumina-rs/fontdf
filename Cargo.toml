@@ -19,8 +19,8 @@ exclude = ["docs/"]
 default = []
 
 # Font parsing backends
+skrifa = ["dep:skrifa"]
 swash = ["dep:swash"]
-ttf-parser = ["dep:ttf-parser"]
 
 # Output formats
 image = ["dep:image"]
@@ -33,18 +33,20 @@ atlas = []
 # for packagers and sandboxes where spawning threads is unwelcome -- the atlas
 # it writes is byte-identical either way, so this trades only speed.
 cli = ["cli-base", "rayon"]
-cli-base = ["atlas", "image", "ttf-parser", "serde", "dep:clap"]
+cli-base = ["atlas", "image", "skrifa", "json", "dep:clap"]
 
 # Parallel generation
 rayon = ["dep:rayon"]
 
-# Serialization
-serde = ["dep:serde", "dep:serde_json"]
+# Serialization: `serde` adds Serialize/Deserialize derives; `json` adds
+# serde_json helpers (`to_json`, `from_json`, `save_metadata`, `save`).
+serde = ["dep:serde"]
+json = ["serde", "dep:serde_json"]
 
 [dependencies]
 # Optional: Font parsing
+skrifa = { version = "0.44", optional = true }
 swash = { version = "0.2", optional = true }
-ttf-parser = { version = "0.25", optional = true }
 
 # Optional: Image output
 image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
@@ -57,32 +59,36 @@ rayon = { version = "1.10", optional = true }
 
 # Optional: Serialization
 serde = { version = "1.0", optional = true, features = ["derive"] }
-serde_json = { version = "1.0", optional = true }
+serde_json = { version = "1.0.157", optional = true }
 
 [dev-dependencies]
 approx = "0.5"
-ttf-parser = "0.25"
+skrifa = "0.44"
 swash = "0.2"
-serde_json = "1.0"
+serde_json = "1.0.157"
 proptest = "1.6"
 
 [[bin]]
 name = "fontdf"
 required-features = ["cli-base"]
 
+[[test]]
+name = "integration"
+required-features = ["skrifa", "atlas"]
+
 # Examples declare what they need, so a partial-feature build skips them rather
-# than compiling them half-gated. Without this, `--features atlas,ttf-parser`
+# than compiling them half-gated. Without this, `--features atlas,skrifa`
 # built three examples that call `GeneratedAtlas::save` (which needs `image` and
-# `serde`) into a hard error, and left the rest emitting dead-code warnings for
+# `json`) into a hard error, and left the rest emitting dead-code warnings for
 # helpers their one `#[cfg(feature = "image")]` block had just cfg'd away.
 
 [[example]]
 name = "basic_sdf"
-required-features = ["ttf-parser", "image"]
+required-features = ["skrifa", "image"]
 
 [[example]]
 name = "cjk_support"
-required-features = ["ttf-parser", "image"]
+required-features = ["skrifa", "image"]
 
 [[example]]
 name = "custom_shape"
@@ -90,27 +96,27 @@ required-features = ["image"]
 
 [[example]]
 name = "ec_quality"
-required-features = ["ttf-parser"]
+required-features = ["skrifa"]
 
 [[example]]
 name = "font_atlas"
-required-features = ["atlas", "ttf-parser", "image", "serde"]
+required-features = ["atlas", "skrifa", "image", "json"]
 
 [[example]]
 name = "glyph_bounds_test"
-required-features = ["ttf-parser", "image"]
+required-features = ["skrifa", "image"]
 
 [[example]]
 name = "multi_page_atlas"
-required-features = ["atlas", "ttf-parser", "image", "serde"]
+required-features = ["atlas", "skrifa", "image", "json"]
 
 [[example]]
 name = "render_preview"
-required-features = ["ttf-parser", "image"]
+required-features = ["skrifa", "image"]
 
 [[example]]
 name = "text_rendering"
-required-features = ["atlas", "ttf-parser", "image", "serde"]
+required-features = ["atlas", "skrifa", "image", "json"]
 
 [lints.rust]
 # `forbid`, not `deny`: no `#[allow]` inside the crate can lift it, and the

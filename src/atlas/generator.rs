@@ -24,11 +24,9 @@
 //! ```
 
 use std::collections::HashMap;
-// Only the save methods below name a path or build an error, and each of those
-// is gated on `image` or `serde`. Ungated, these two imports warn in every
-// build that has neither -- which is the build most likely to be someone
-// depending on this crate for the generator alone.
-#[cfg(any(feature = "image", feature = "serde"))]
+// Only the save methods below name a path, and each of those is gated on
+// `image` or `json`. Ungated, this import warns in builds that have neither.
+#[cfg(any(feature = "image", feature = "json"))]
 use std::path::Path;
 
 use crate::core::{Bitmap, DistanceFieldFormat, MsdfGenerator, PlaneBounds};
@@ -582,9 +580,9 @@ impl GeneratedAtlas {
     /// The metadata records each page by file name alone, so the JSON and its
     /// images can be moved together without rewriting the paths inside.
     ///
-    /// Requires both the `image` and `serde` features, since it writes the pages
+    /// Requires both the `image` and `json` features, since it writes the pages
     /// *and* the metadata. With `image` alone, use [`save_page`](Self::save_page).
-    #[cfg(all(feature = "image", feature = "serde"))]
+    #[cfg(all(feature = "image", feature = "json"))]
     pub fn save(&mut self, base_name: impl AsRef<Path>) -> Result<()> {
         let base = base_name.as_ref();
         // Just the last component: `with_file_name` below puts each output file back
@@ -624,7 +622,7 @@ impl GeneratedAtlas {
     }
 
     /// Save just the metadata to a JSON file.
-    #[cfg(feature = "serde")]
+    #[cfg(feature = "json")]
     pub fn save_metadata(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let json = self.metadata.to_json_pretty()?;

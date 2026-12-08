@@ -5,7 +5,7 @@
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example multi_page_atlas --features "ttf-parser image atlas serde"
+//! cargo run --example multi_page_atlas --features "skrifa image atlas json"
 //! ```
 //!
 //! Note: Requires a CJK font. The example uses Noto Sans JP if available.
@@ -15,12 +15,12 @@ use std::fs;
 use fontdf::DistanceFieldFormat;
 use fontdf::atlas::{Charset, FontAtlasGenerator};
 use fontdf::packing::Packing;
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Try to load a CJK font
     let font_paths = [
-        "tests/fonts/NotoSansJP-Regular.ttf",
+        "tests/fonts/NotoSansJP-Regular.otf",
         "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "C:\\Windows\\Fonts\\msyh.ttc",
@@ -30,18 +30,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let Some(font_data) = font_data else {
         println!("No CJK font found. Creating a demo with ASCII + Latin-1 instead.");
-        println!("For CJK support, download a font like Noto Sans JP:");
-        println!("  curl -L -o tests/fonts/NotoSansJP-Regular.ttf \\");
-        println!(
-            "    https://github.com/googlefonts/noto-cjk/raw/main/Sans/OTF/Japanese/NotoSansJP-Regular.otf"
-        );
+        println!("For CJK support, run: bash scripts/download-test-fonts.sh");
         println!();
 
         return demo_with_ascii();
     };
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
-    let font_source = TtfFontSource::new(&face);
+    let font = skrifa::FontRef::from_index(&font_data, 0)?;
+    let font_source = SkrifaFontSource::new(&font);
 
     // Define a CJK character range (common Hiragana + some Kanji)
     let charset = Charset::Ranges(vec![
@@ -127,12 +123,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Demo with ASCII + Latin-1 when no CJK font is available.
 fn demo_with_ascii() -> Result<(), Box<dyn std::error::Error>> {
     let font_path = "tests/fonts/JetBrainsMono-Regular.ttf";
-    let font_data = fs::read(font_path).map_err(|_| {
-        "JetBrains Mono font not found. Run: curl -L -o tests/fonts/JetBrainsMono-Regular.ttf https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf"
-    })?;
+    let font_data = fs::read(font_path)
+        .map_err(|_| "JetBrains Mono font not found. Run: bash scripts/download-test-fonts.sh")?;
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
-    let font_source = TtfFontSource::new(&face);
+    let font = skrifa::FontRef::new(&font_data)?;
+    let font_source = SkrifaFontSource::new(&font);
 
     // Use Latin-1 charset with small pages to create multiple pages.
     // 191 characters resolve to fewer glyphs in most fonts: space and no-break

@@ -7,14 +7,14 @@
 //!
 //! Run with:
 //! ```bash
-//! cargo run --example text_rendering --features "ttf-parser image atlas serde"
+//! cargo run --example text_rendering --features "skrifa image atlas json"
 //! ```
 
 use std::fs;
 
 use fontdf::DistanceFieldFormat;
 use fontdf::atlas::{AtlasMetadata, Charset, FontAtlasGenerator, PackedGlyph};
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 
 /// Represents a positioned glyph ready for rendering.
 #[derive(Debug)]
@@ -135,12 +135,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ========================================
 
     let font_path = "tests/fonts/JetBrainsMono-Regular.ttf";
-    let font_data = fs::read(font_path).map_err(|_| {
-        "Font not found. Run: curl -L -o tests/fonts/JetBrainsMono-Regular.ttf https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf"
-    })?;
+    let font_data = fs::read(font_path)
+        .map_err(|_| "Font not found. Run: bash scripts/download-test-fonts.sh")?;
 
-    let face = ttf_parser::Face::parse(&font_data, 0)?;
-    let font_source = TtfFontSource::new(&face);
+    let font = skrifa::FontRef::new(&font_data)?;
+    let font_source = SkrifaFontSource::new(&font);
 
     println!("Generating font atlas...");
 

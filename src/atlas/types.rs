@@ -172,7 +172,7 @@ pub struct AtlasMetadata {
     pub kerning: Vec<KerningPairEm>,
 }
 
-#[cfg(feature = "serde")]
+#[cfg(feature = "json")]
 impl AtlasMetadata {
     /// Serialize to JSON string.
     pub fn to_json(&self) -> crate::error::Result<String> {
