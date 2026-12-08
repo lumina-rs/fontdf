@@ -67,8 +67,13 @@ impl SwashShape {
         let metrics = font.metrics(&[]);
         let units_per_em = metrics.units_per_em;
 
-        // Get advance width (already scaled by the scaler)
-        let advance_width = font.glyph_metrics(&[]).advance_width(glyph_id);
+        // Get advance width scaled to the requested pixel size
+        let raw_advance = font.glyph_metrics(&[]).advance_width(glyph_id);
+        let advance_width = if units_per_em == 0 {
+            0.0
+        } else {
+            raw_advance * (size / units_per_em as f32)
+        };
 
         // Convert the outline to our shape format
         let contours = convert_path_to_contours(outline.path());
@@ -187,9 +192,10 @@ impl FontMetrics {
         Self {
             units_per_em: metrics.units_per_em,
             ascender: font_units(metrics.ascent),
-            // swash returns descent as positive, but our convention (matching ttf-parser)
-            // is that descender is negative for distance below the baseline
-            descender: -font_units(metrics.descent),
+            // swash returns descent as positive, but our convention
+            // is that descender is negative for distance below the baseline.
+            // Negate before clamping to i16 so `-i16::MIN` cannot overflow.
+            descender: font_units(-metrics.descent),
             line_gap: font_units(metrics.leading),
             cap_height: if metrics.cap_height != 0.0 {
                 Some(font_units(metrics.cap_height))
@@ -310,26 +316,39 @@ use crate::math::Rect;
 /// with any font parsing backend.
 ///
 /// Note: Swash handles kerning through shaping, not direct table access.
-/// The [`kerning`](Self::kerning) method always returns `None`. For kerning
-/// data, use the ttf-parser backend with [`TtfFontSource`](crate::ttf_parser_bridge::TtfFontSource).
+/// The [`kerning`](FontSource::kerning) method always returns `None`. For direct
+/// kerning table access, use the `skrifa` feature (`SkrifaFontSource`).
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```no_run
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use fontdf::font::FontSource;
 /// use fontdf::swash_bridge::SwashFontSource;
 /// use swash::FontRef;
 ///
 /// let data = std::fs::read("font.ttf")?;
-/// let font = FontRef::from_index(&data, 0).unwrap();
+/// let font = FontRef::from_index(&data, 0).ok_or("invalid font")?;
 /// let source = SwashFontSource::new(&font);
 ///
-/// let metrics = source.metrics();
-/// let advance = source.advance(source.glyph_id('A').unwrap());
+/// let _metrics = source.metrics();
+/// let _advance = source.glyph_id('A').and_then(|id| source.advance(id));
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Clone, Copy)]
 pub struct SwashFontSource<'a> {
     font: &'a FontRef<'a>,
+}
+
+impl std::fmt::Debug for SwashFontSource<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let metrics = self.font.metrics(&[]);
+        f.debug_struct("SwashFontSource")
+            .field("units_per_em", &metrics.units_per_em)
+            .field("glyph_count", &metrics.glyph_count)
+            .finish()
+    }
 }
 
 impl<'a> SwashFontSource<'a> {
@@ -435,9 +454,13 @@ impl<'a> FontSource for SwashFontSource<'a> {
     }
 
     fn kerning(&self, _left: u16, _right: u16) -> Option<i16> {
-        // Swash handles kerning through shaping, not direct table access
-        // For direct kerning, use the ttf-parser backend
+        // Swash handles kerning through shaping, not direct table access.
         None
+    }
+
+    fn kerning_pairs(&self, _glyphs: &[u16]) -> Vec<crate::metrics::KerningPair> {
+        // Avoid running the O(n^2) default scan over a backend that never yields kerning.
+        Vec::new()
     }
 }
 

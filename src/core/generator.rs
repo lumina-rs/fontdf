@@ -33,7 +33,7 @@
 use super::bitmap::Bitmap;
 use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::contour_flattening::coordinate_cross_contour_colors;
-use super::edge_coloring::{color_edges, color_edges_optimized};
+use super::edge_coloring::color_edges_with_forced;
 use super::error_correction::{
     ErrorCorrectionConfig, ErrorCorrectionMode, OutlineProbe, correct_errors,
 };
@@ -252,6 +252,29 @@ impl MsdfGenerator {
     /// This method does not validate the shape or config. For validated generation,
     /// use [`try_generate`](Self::try_generate).
     pub fn generate(&self, shape: &mut Shape, config: &MsdfConfig) -> GeneratedBitmap {
+        let bitmap = Bitmap::new(config.width, config.height, config.format);
+        self.generate_into(shape, config, bitmap)
+    }
+
+    /// Generate a distance field from a shape with validation.
+    ///
+    /// This validates both the configuration and the shape before generation.
+    /// Use this method when working with untrusted input (e.g., user-provided fonts).
+    ///
+    /// The shape is modified in place to add edge coloring for MSDF/MTSDF.
+    pub fn try_generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Result<GeneratedBitmap> {
+        config.validate()?;
+        shape.validate()?;
+        let bitmap = Bitmap::try_new(config.width, config.height, config.format)?;
+        Ok(self.generate_into(shape, config, bitmap))
+    }
+
+    fn generate_into(
+        &self,
+        shape: &mut Shape,
+        config: &MsdfConfig,
+        mut bitmap: Bitmap,
+    ) -> GeneratedBitmap {
         // Step 0: Pre-compute and cache winding for all contours
         // This is needed for correct signed distance calculation
         for contour in &mut shape.contours {
@@ -263,11 +286,7 @@ impl MsdfGenerator {
 
         // Step 1: Apply edge coloring if needed
         if config.format != DistanceFieldFormat::Sdf {
-            if config.optimized_coloring {
-                color_edges_optimized(shape, config.angle_threshold, &forced_corners);
-            } else {
-                color_edges(shape, config.angle_threshold, &forced_corners);
-            }
+            color_edges_with_forced(shape, config.angle_threshold, &forced_corners);
 
             // Step 1b: Coordinate colors at cross-contour intersections
             // This handles overlapping same-winding contours (component composition)
@@ -285,10 +304,7 @@ impl MsdfGenerator {
             translate_y,
         };
 
-        // Step 3: Create output bitmap
-        let mut bitmap = Bitmap::new(config.width, config.height, config.format);
-
-        // Step 4: Generate distance field
+        // Step 3: Generate distance field
         match config.format {
             DistanceFieldFormat::Sdf => {
                 self.generate_sdf(shape, &mut bitmap, config, scale, translate_x, translate_y);
@@ -309,18 +325,6 @@ impl MsdfGenerator {
             translate_x,
             translate_y,
         }
-    }
-
-    /// Generate a distance field from a shape with validation.
-    ///
-    /// This validates both the configuration and the shape before generation.
-    /// Use this method when working with untrusted input (e.g., user-provided fonts).
-    ///
-    /// The shape is modified in place to add edge coloring for MSDF/MTSDF.
-    pub fn try_generate(&self, shape: &mut Shape, config: &MsdfConfig) -> Result<GeneratedBitmap> {
-        config.validate()?;
-        shape.validate()?;
-        Ok(self.generate(shape, config))
     }
 
     /// Generate a glyph bitmap sized to fit its content.
@@ -431,7 +435,7 @@ impl MsdfGenerator {
 
         // Step 1: Apply edge coloring if needed
         if format != DistanceFieldFormat::Sdf {
-            color_edges(shape, std::f32::consts::PI * 3.0 / 180.0, &forced_corners); // 3 degrees
+            color_edges_with_forced(shape, std::f32::consts::PI * 3.0 / 180.0, &forced_corners); // 3 degrees
 
             // Step 1b: Coordinate colors at cross-contour intersections
             // This handles overlapping same-winding contours (component composition)
@@ -1023,6 +1027,49 @@ mod tests {
             checked >= 8,
             "only {checked} texels fell in the test region"
         );
+
+        // Also check bilinear reconstruction directly at ALL FOUR vertices of
+        // the square. A wrap-around edge-coloring bug leaves corner 0 (LOW, LOW)
+        // with two identical-color edges, rounding it off like an SDF (~-0.25px)
+        // while the other three corners read ~0.0px.
+        let sample_bilinear = |fx: f32, fy: f32, ch: usize| -> f32 {
+            let u = fx - 0.5;
+            let v = fy - 0.5;
+            let x0 = u.floor();
+            let y0 = v.floor();
+            let tx = u - x0;
+            let ty = v - y0;
+            let cx = |x: f32| x.clamp(0.0, (bitmap.width() - 1) as f32) as u32;
+            let cy = |y: f32| y.clamp(0.0, (bitmap.height() - 1) as f32) as u32;
+            let (xa, xb) = (cx(x0), cx(x0 + 1.0));
+            let (ya, yb) = (cy(y0), cy(y0 + 1.0));
+            let p00 = Bitmap::decode_distance(bitmap.get_channel(xa, ya, ch), RANGE);
+            let p10 = Bitmap::decode_distance(bitmap.get_channel(xb, ya, ch), RANGE);
+            let p01 = Bitmap::decode_distance(bitmap.get_channel(xa, yb, ch), RANGE);
+            let p11 = Bitmap::decode_distance(bitmap.get_channel(xb, yb, ch), RANGE);
+            let top = p00 + (p10 - p00) * tx;
+            let bot = p01 + (p11 - p01) * tx;
+            top + (bot - top) * ty
+        };
+
+        for (name, vx, vy) in [
+            ("bottom-left", LOW, LOW),
+            ("bottom-right", HIGH, LOW),
+            ("top-right", HIGH, HIGH),
+            ("top-left", LOW, HIGH),
+        ] {
+            let fx = vx * generated.scale + generated.translate_x;
+            let fy = config.height as f32 - (vy * generated.scale + generated.translate_y);
+            let m = median(
+                sample_bilinear(fx, fy, 0),
+                sample_bilinear(fx, fy, 1),
+                sample_bilinear(fx, fy, 2),
+            );
+            assert!(
+                m.abs() <= 0.1,
+                "{name} corner ({vx}, {vy}) rounded off: bilinear median = {m:.4}px (expected ~0.0)"
+            );
+        }
     }
 
     /// The unpruned loop `min_abs_distance` replaced, kept as the reference to

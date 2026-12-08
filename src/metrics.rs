@@ -58,8 +58,14 @@ impl FontMetrics {
     }
 
     /// Scale these metrics to a specific pixel size.
+    ///
+    /// Returns zeroed metrics if `units_per_em` is zero.
     pub fn scaled(&self, size: f32) -> ScaledFontMetrics {
-        let scale = size / self.units_per_em as f32;
+        let scale = if self.units_per_em == 0 {
+            0.0
+        } else {
+            size / self.units_per_em as f32
+        };
         ScaledFontMetrics {
             ascender: self.ascender as f32 * scale,
             descender: self.descender as f32 * scale,
@@ -140,7 +146,12 @@ impl KerningPair {
     }
 
     /// Scale the kerning value to a specific pixel size.
+    ///
+    /// Returns `0.0` if `units_per_em` is zero.
     pub fn scaled_value(&self, size: f32, units_per_em: u16) -> f32 {
+        if units_per_em == 0 {
+            return 0.0;
+        }
         self.value as f32 * (size / units_per_em as f32)
     }
 }

@@ -34,23 +34,34 @@ impl Bitmap {
     ///
     /// # Panics
     /// Panics if `width * height * channels` overflows `usize`.
+    /// For untrusted dimensions, use [`try_new`](Self::try_new).
     // expect_used: the overflow panic is this constructor's documented
     // contract; dimensions that overflow usize are unrepresentable anyway.
     #[allow(clippy::expect_used)]
     pub fn new(width: u32, height: u32, format: DistanceFieldFormat) -> Self {
+        Self::try_new(width, height, format).expect("bitmap dimensions overflow")
+    }
+
+    /// Create a new bitmap filled with the "zero distance" value (128), returning
+    /// an error if `width * height * channels` overflows `usize` or cannot be allocated.
+    pub fn try_new(width: u32, height: u32, format: DistanceFieldFormat) -> crate::Result<Self> {
         let channels = format.channels();
         let size = (width as usize)
             .checked_mul(height as usize)
             .and_then(|s| s.checked_mul(channels))
-            .expect("bitmap dimensions overflow");
-        let data = vec![128u8; size];
+            .ok_or_else(|| Error::invalid_config("dimensions", "bitmap dimensions overflow"))?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(size).map_err(|_| {
+            Error::invalid_config("dimensions", "bitmap dimensions exceed available memory")
+        })?;
+        data.resize(size, 128u8);
 
-        Self {
+        Ok(Self {
             width,
             height,
             data,
             format,
-        }
+        })
     }
 
     /// Create a bitmap from existing data.
@@ -217,9 +228,12 @@ impl Bitmap {
     /// For MSDF: R=R, G=G, B=B, A=255
     /// For MTSDF: unchanged (already RGBA)
     pub fn to_rgba(&self) -> Vec<u8> {
+        let rgba_cap = (self.width as usize)
+            .saturating_mul(self.height as usize)
+            .saturating_mul(4);
         match self.format {
             DistanceFieldFormat::Sdf => {
-                let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
+                let mut rgba = Vec::with_capacity(rgba_cap);
                 for y in 0..self.height {
                     for x in 0..self.width {
                         let v = self.get_channel(x, y, 0);
@@ -232,7 +246,7 @@ impl Bitmap {
                 rgba
             }
             DistanceFieldFormat::Msdf => {
-                let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
+                let mut rgba = Vec::with_capacity(rgba_cap);
                 for y in 0..self.height {
                     for x in 0..self.width {
                         rgba.push(self.get_channel(x, y, 0)); // R

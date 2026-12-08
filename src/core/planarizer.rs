@@ -71,11 +71,6 @@ impl ForcedCorners {
         self.corners.iter()
     }
 
-    /// Number of forced corners.
-    pub fn len(&self) -> usize {
-        self.corners.len()
-    }
-
     /// Check if empty.
     pub fn is_empty(&self) -> bool {
         self.corners.is_empty()
@@ -114,8 +109,18 @@ fn add_split_if_valid(splits: &mut [Vec<Vec<f32>>], c_idx: usize, e_idx: usize, 
 ///
 /// A `ForcedCorners` structure containing the indices of edges where forced
 /// color transitions should occur.
+/// Maximum number of edges in a single glyph for O(N²) pairwise intersection
+/// resolution. Real glyphs (even dense CJK ideographs) have at most a few hundred
+/// segments; skipping planarization above this cap prevents CPU exhaustion from
+/// hostile font outlines.
+const MAX_PLANARIZE_EDGES: usize = 16_384;
+
 pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
     let mut forced_corners = ForcedCorners::new();
+
+    if shape.edge_count() > MAX_PLANARIZE_EDGES {
+        return forced_corners;
+    }
 
     // Collect all split points first.
     // Map: (contour_idx, edge_idx) -> Vec<f32> (sorted split t-values in 0..1 range)

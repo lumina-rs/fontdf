@@ -101,15 +101,17 @@ pub trait FontSource: Sync {
     /// The default implementation asks [`kerning`](Self::kerning) about every
     /// combination, which is O(n²) in the glyph count: fine for a Latin charset,
     /// but a full CJK one is hundreds of millions of queries. A backend that can
-    /// enumerate its kerning tables should override this — see
-    /// [`TtfFontSource`](crate::ttf_parser_bridge::TtfFontSource), which walks the
-    /// `kern` and GPOS pair tables instead.
+    /// enumerate its kerning tables should override this.
     ///
     /// Duplicate glyph ids in `glyphs` yield a pair once, not once per occurrence.
     /// The order of the returned pairs is unspecified; sort them if it matters.
     fn kerning_pairs(&self, glyphs: &[u16]) -> Vec<KerningPair> {
+        let mut unique: Vec<u16> = glyphs.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+
         let row = |&left: &u16| -> Vec<KerningPair> {
-            glyphs
+            unique
                 .iter()
                 .filter_map(|&right| {
                     let value = self.kerning(left, right)?;
@@ -122,24 +124,32 @@ pub trait FontSource: Sync {
         #[cfg(feature = "rayon")]
         {
             use rayon::prelude::*;
-            glyphs.par_iter().flat_map_iter(row).collect()
+            unique.par_iter().flat_map_iter(row).collect()
         }
         #[cfg(not(feature = "rayon"))]
         {
-            glyphs.iter().flat_map(row).collect()
+            unique.iter().flat_map(row).collect()
         }
     }
 
     /// Get the advance width in em units (normalized to 0-1 range per em).
     fn advance_em(&self, glyph_id: u16) -> Option<f32> {
+        let upem = self.units_per_em();
+        if upem == 0 {
+            return None;
+        }
         let advance = self.advance(glyph_id)?;
-        Some(advance as f32 / self.units_per_em() as f32)
+        Some(advance as f32 / upem as f32)
     }
 
     /// Get the bounding box in em units.
     fn bounds_em(&self, glyph_id: u16) -> Option<Rect> {
+        let upem = self.units_per_em();
+        if upem == 0 {
+            return None;
+        }
         let bounds = self.bounds(glyph_id)?;
-        let scale = 1.0 / self.units_per_em() as f32;
+        let scale = 1.0 / upem as f32;
         Some(Rect::new(
             crate::math::Point2::new(bounds.min.x * scale, bounds.min.y * scale),
             crate::math::Point2::new(bounds.max.x * scale, bounds.max.y * scale),
@@ -148,8 +158,12 @@ pub trait FontSource: Sync {
 
     /// Get kerning in em units.
     fn kerning_em(&self, left: u16, right: u16) -> Option<f32> {
+        let upem = self.units_per_em();
+        if upem == 0 {
+            return None;
+        }
         let kern = self.kerning(left, right)?;
-        Some(kern as f32 / self.units_per_em() as f32)
+        Some(kern as f32 / upem as f32)
     }
 }
 

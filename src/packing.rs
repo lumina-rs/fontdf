@@ -31,6 +31,7 @@ use crate::error::{Error, Result};
 
 /// Packing strategy for atlas generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Packing {
     /// Skyline algorithm - good balance of speed and efficiency (~85-90%).
     ///
@@ -66,11 +67,14 @@ impl PackedRect {
     ///
     /// Returns `[u0, v0, u1, v1]` in the range 0.0 to 1.0.
     pub fn uv(&self, atlas_width: u32, atlas_height: u32) -> [f32; 4] {
+        if atlas_width == 0 || atlas_height == 0 {
+            return [0.0; 4];
+        }
         [
             self.x as f32 / atlas_width as f32,
             self.y as f32 / atlas_height as f32,
-            (self.x + self.width) as f32 / atlas_width as f32,
-            (self.y + self.height) as f32 / atlas_height as f32,
+            self.x.saturating_add(self.width) as f32 / atlas_width as f32,
+            self.y.saturating_add(self.height) as f32 / atlas_height as f32,
         ]
     }
 }
@@ -120,9 +124,14 @@ impl MultiPagePacker {
     ///
     /// Returns an error if the rectangle is larger than the maximum page size.
     pub fn pack(&mut self, width: u32, height: u32) -> Result<PackedRect> {
-        // Add padding to the rectangle size
-        let padded_width = width + self.padding;
-        let padded_height = height + self.padding;
+        // Add padding to the rectangle size using checked arithmetic so huge
+        // inputs cannot wrap around and bypass the page-size check.
+        let Some(padded_width) = width.checked_add(self.padding) else {
+            return Err(Error::atlas_full(width, height));
+        };
+        let Some(padded_height) = height.checked_add(self.padding) else {
+            return Err(Error::atlas_full(width, height));
+        };
 
         // Check if rectangle can ever fit
         if padded_width > self.max_width || padded_height > self.max_height {
@@ -276,7 +285,7 @@ impl SkylinePacker {
 
         for (i, node) in self.skyline.iter().enumerate() {
             // Check if rectangle would fit horizontally starting at this node
-            if node.x + width > self.width {
+            if node.x.checked_add(width).is_none_or(|end| end > self.width) {
                 continue;
             }
 
@@ -294,7 +303,7 @@ impl SkylinePacker {
             }
 
             // Check if it fits vertically
-            if y + height > self.height {
+            if y.checked_add(height).is_none_or(|end| end > self.height) {
                 continue;
             }
 
@@ -314,7 +323,7 @@ impl SkylinePacker {
 
     /// Calculate wasted space when placing at this position.
     fn calculate_waste(&self, start_idx: usize, width: u32, y: u32) -> u32 {
-        let mut waste = 0;
+        let mut waste = 0u32;
         let mut remaining_width = width;
 
         for node in self.skyline.iter().skip(start_idx) {
@@ -323,8 +332,8 @@ impl SkylinePacker {
             }
             let take = remaining_width.min(node.width);
             // `y` is the maximum over exactly these nodes, so it is never below
-            // `node.y`; saturating keeps an underflow from being a panic if it is.
-            waste += take * y.saturating_sub(node.y);
+            // `node.y`; saturating keeps an underflow or product overflow from panicking.
+            waste = waste.saturating_add(take.saturating_mul(y.saturating_sub(node.y)));
             remaining_width = remaining_width.saturating_sub(take);
         }
 
@@ -534,10 +543,15 @@ impl MaxRectsPacker {
         };
 
         // Check if they intersect
-        if placed.x >= free.x + free.width
-            || placed.x + placed.width <= free.x
-            || placed.y >= free.y + free.height
-            || placed.y + placed.height <= free.y
+        let free_x_end = free.x.saturating_add(free.width);
+        let free_y_end = free.y.saturating_add(free.height);
+        let placed_x_end = placed.x.saturating_add(placed.width);
+        let placed_y_end = placed.y.saturating_add(placed.height);
+
+        if placed.x >= free_x_end
+            || placed_x_end <= free.x
+            || placed.y >= free_y_end
+            || placed_y_end <= free.y
         {
             return false;
         }
@@ -556,11 +570,11 @@ impl MaxRectsPacker {
         }
 
         // Right side
-        if placed.x + placed.width < free.x + free.width {
+        if placed_x_end < free_x_end {
             self.free_rects.push(FreeRect {
-                x: placed.x + placed.width,
+                x: placed_x_end,
                 y: free.y,
-                width: (free.x + free.width) - (placed.x + placed.width),
+                width: free_x_end - placed_x_end,
                 height: free.height,
             });
         }
@@ -576,12 +590,12 @@ impl MaxRectsPacker {
         }
 
         // Top side
-        if placed.y + placed.height < free.y + free.height {
+        if placed_y_end < free_y_end {
             self.free_rects.push(FreeRect {
                 x: free.x,
-                y: placed.y + placed.height,
+                y: placed_y_end,
                 width: free.width,
-                height: (free.y + free.height) - (placed.y + placed.height),
+                height: free_y_end - placed_y_end,
             });
         }
 

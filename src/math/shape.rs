@@ -408,6 +408,7 @@ fn count_polyline_crossings(point: Point2, polyline: &[Point2]) -> i32 {
 
 /// Error type for shape validation
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ShapeError {
     /// A contour has no edges
     EmptyContour {

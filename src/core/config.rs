@@ -68,13 +68,6 @@ pub struct MsdfConfig {
     /// Smaller values detect more corners.
     pub angle_threshold: f32,
 
-    /// Whether to use optimized edge coloring.
-    pub optimized_coloring: bool,
-
-    /// Overlap support - extends the distance field slightly beyond edges.
-    /// Helps with rendering at very small sizes.
-    pub overlap_support: bool,
-
     /// How to remove the false edges a multi-channel encoding can introduce
     /// between texels. Ignored for [`DistanceFieldFormat::Sdf`], which has a
     /// single channel and so cannot have them.
@@ -91,8 +84,6 @@ impl Default for MsdfConfig {
             translate: None,
             format: DistanceFieldFormat::Msdf,
             angle_threshold: 3.0 * PI / 180.0, // 3 degrees
-            optimized_coloring: false,
-            overlap_support: false,
             error_correction: ErrorCorrectionConfig::default(),
         }
     }
@@ -144,18 +135,6 @@ impl MsdfConfig {
         self
     }
 
-    /// Enable optimized edge coloring
-    pub fn with_optimized_coloring(mut self) -> Self {
-        self.optimized_coloring = true;
-        self
-    }
-
-    /// Enable overlap support
-    pub fn with_overlap_support(mut self) -> Self {
-        self.overlap_support = true;
-        self
-    }
-
     /// Validate the configuration.
     ///
     /// Returns an error if any configuration values are invalid.
@@ -166,27 +145,50 @@ impl MsdfConfig {
         if self.height == 0 {
             return Err(Error::invalid_config("height", "must be greater than 0"));
         }
-        if self.range <= 0.0 {
-            return Err(Error::invalid_config("range", "must be positive"));
+        if (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|s| s.checked_mul(self.format.channels()))
+            .is_none()
+        {
+            return Err(Error::invalid_config(
+                "dimensions",
+                "bitmap dimensions overflow",
+            ));
         }
-        if self.range.is_nan() || self.range.is_infinite() {
-            return Err(Error::invalid_config("range", "must be finite"));
+        if !self.range.is_finite() || self.range <= 0.0 {
+            return Err(Error::invalid_config(
+                "range",
+                "must be positive and finite",
+            ));
         }
         if let Some(scale) = self.scale {
-            if scale <= 0.0 || scale.is_nan() || scale.is_infinite() {
+            if scale <= 0.0 || !scale.is_finite() {
                 return Err(Error::invalid_config(
                     "scale",
                     "must be positive and finite",
                 ));
             }
+        } else if 2.0 * self.range >= self.width as f32 || 2.0 * self.range >= self.height as f32 {
+            return Err(Error::invalid_config(
+                "range",
+                "2 * range must be smaller than width and height when auto-fitting",
+            ));
         }
         if let Some((tx, ty)) = self.translate {
-            if tx.is_nan() || tx.is_infinite() || ty.is_nan() || ty.is_infinite() {
+            if !tx.is_finite() || !ty.is_finite() {
                 return Err(Error::invalid_config("translate", "must be finite"));
             }
         }
-        if self.angle_threshold.is_nan() || self.angle_threshold.is_infinite() {
+        if !self.angle_threshold.is_finite() {
             return Err(Error::invalid_config("angle_threshold", "must be finite"));
+        }
+        if !self.error_correction.min_deviation.is_finite()
+            || self.error_correction.min_deviation < 0.0
+        {
+            return Err(Error::invalid_config(
+                "error_correction.min_deviation",
+                "must be finite and non-negative",
+            ));
         }
         Ok(())
     }

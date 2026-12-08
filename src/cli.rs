@@ -15,7 +15,7 @@ use crate::packing::Packing;
 /// Command-line arguments for the fontdf tool.
 #[derive(Parser, Debug)]
 #[command(name = "fontdf")]
-#[command(author, version, about = "Generate SDF/MSDF font atlases", long_about = None)]
+#[command(version, about = "Generate SDF/MSDF font atlases", long_about = None)]
 pub struct Args {
     /// Input font file (.ttf or .otf)
     #[arg(short, long)]
@@ -198,6 +198,12 @@ impl Args {
                 let end_char = char::from_u32(end).ok_or_else(|| {
                     Error::invalid_argument(format!("Invalid codepoint {:X}", end))
                 })?;
+                if start_char > end_char {
+                    return Err(Error::invalid_argument(format!(
+                        "Unicode range '{}' runs backwards",
+                        range_str
+                    )));
+                }
                 ranges.push(start_char..=end_char);
             }
             return Ok(Charset::Ranges(ranges));

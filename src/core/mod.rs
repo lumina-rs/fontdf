@@ -20,8 +20,7 @@ pub(crate) mod planarizer;
 pub use bitmap::Bitmap;
 pub use config::{DistanceFieldFormat, MsdfConfig};
 pub use contour_flattening::{
-    coordinate_cross_contour_colors, find_connected_contour_groups,
-    has_overlapping_same_winding_contours,
+    find_connected_contour_groups, has_overlapping_same_winding_contours,
 };
 pub use edge_coloring::{DEFAULT_ANGLE_THRESHOLD, color_edges};
 pub use error_correction::{ErrorCorrectionConfig, ErrorCorrectionMode};

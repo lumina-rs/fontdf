@@ -1,4 +1,4 @@
-//! Data types for the new atlas format.
+//! Data types for font atlas metadata and bounds.
 //!
 //! These types follow msdf-atlas-gen semantics with Rust snake_case naming.
 //! They are designed for trivial text rendering at any font size.
@@ -60,6 +60,9 @@ impl AtlasBounds {
     ///
     /// Returns `[u0, v0, u1, v1]` in 0-1 range.
     pub fn uv(&self, atlas_width: u32, atlas_height: u32) -> [f32; 4] {
+        if atlas_width == 0 || atlas_height == 0 {
+            return [0.0; 4];
+        }
         [
             self.left / atlas_width as f32,
             self.bottom / atlas_height as f32,
@@ -136,8 +139,7 @@ impl PackedGlyph {
 
 /// Kerning pair adjustment.
 ///
-/// Both glyphs are named by glyph id, which is the space the `kern` and GPOS
-/// tables are written in; the extraction no longer converts outward.
+/// Both glyphs are named by glyph id, matching the `kern` and GPOS tables.
 ///
 /// These tables are for a consumer doing its own simple layout. Anything with a
 /// real shaper applies kerning during shaping and ignores them.
@@ -181,6 +183,11 @@ impl AtlasMetadata {
     pub fn to_json_pretty(&self) -> crate::error::Result<String> {
         serde_json::to_string_pretty(self)
             .map_err(|e| crate::error::Error::serialization(e.to_string()))
+    }
+
+    /// Deserialize from a JSON string.
+    pub fn from_json(json: &str) -> crate::error::Result<Self> {
+        serde_json::from_str(json).map_err(|e| crate::error::Error::serialization(e.to_string()))
     }
 }
 
@@ -246,7 +253,18 @@ pub struct FontMetricsEm {
 
 impl FontMetricsEm {
     /// Create from raw font metrics.
+    ///
+    /// Returns zeroed metrics if `metrics.units_per_em` is zero.
     pub fn from_metrics(metrics: &crate::metrics::FontMetrics) -> Self {
+        if metrics.units_per_em == 0 {
+            return Self {
+                line_height: 0.0,
+                ascender: 0.0,
+                descender: 0.0,
+                underline_y: None,
+                underline_thickness: None,
+            };
+        }
         let units = metrics.units_per_em as f32;
         Self {
             line_height: metrics.line_height() as f32 / units,

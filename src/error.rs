@@ -27,9 +27,6 @@ pub enum Error {
         glyph_id: Option<u16>,
     },
 
-    /// Shape validation failed.
-    InvalidShape { message: String },
-
     /// Configuration is invalid.
     InvalidConfig {
         field: &'static str,
@@ -98,9 +95,6 @@ impl fmt::Display for Error {
                 (_, Some(id)) => write!(f, "glyph not found for id {}", id),
                 _ => write!(f, "glyph not found"),
             },
-            Error::InvalidShape { message } => {
-                write!(f, "invalid shape: {}", message)
-            }
             Error::InvalidConfig { field, message } => {
                 write!(f, "invalid config for '{}': {}", field, message)
             }
@@ -213,13 +207,6 @@ impl Error {
         }
     }
 
-    /// Create an invalid shape error.
-    pub fn invalid_shape(message: impl Into<String>) -> Self {
-        Error::InvalidShape {
-            message: message.into(),
-        }
-    }
-
     /// Create an invalid config error.
     pub fn invalid_config(field: &'static str, message: impl Into<String>) -> Self {
         Error::InvalidConfig {
@@ -285,13 +272,6 @@ impl Error {
 
     /// Create an invalid argument error.
     pub fn invalid_argument(message: impl Into<String>) -> Self {
-        Error::InvalidArgument {
-            message: message.into(),
-        }
-    }
-
-    /// Create an I/O error.
-    pub fn io(message: impl Into<String>) -> Self {
         Error::InvalidArgument {
             message: message.into(),
         }

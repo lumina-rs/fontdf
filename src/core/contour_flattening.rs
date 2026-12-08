@@ -66,7 +66,7 @@ pub fn has_overlapping_same_winding_contours(shape: &mut Shape) -> bool {
 /// The dual-channel colors (CYAN=G+B, YELLOW=R+G, MAGENTA=R+B) ensure that any
 /// two adjacent edges cover all 3 channels. However, if two contours happen to
 /// have the same color at their intersection, we need to adjust one of them.
-pub fn coordinate_cross_contour_colors(shape: &mut Shape, forced_corners: &ForcedCorners) {
+pub(crate) fn coordinate_cross_contour_colors(shape: &mut Shape, forced_corners: &ForcedCorners) {
     if forced_corners.is_empty() || shape.contours.len() < 2 {
         return;
     }
@@ -192,11 +192,12 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
         return;
     }
 
-    // Determine which color would add the missing channels
+    // Determine which color would add the missing channels.
+    // Dual-channel colors: CYAN = G+B, YELLOW = R+G, MAGENTA = R+B.
     let missing_color = match (has_red, has_green, has_blue) {
         (false, _, _) => EdgeColor::MAGENTA, // R+B, adds R
         (_, false, _) => EdgeColor::CYAN,    // G+B, adds G
-        (_, _, false) => EdgeColor::YELLOW,  // R+G, adds B
+        (_, _, false) => EdgeColor::CYAN,    // G+B, adds B
         _ => return,                         // All covered
     };
 
@@ -293,9 +294,9 @@ pub fn find_connected_contour_groups(shape: &mut Shape) -> Vec<Vec<usize>> {
         }
     }
 
-    // Build groups from union-find
-    let mut group_map: std::collections::HashMap<usize, Vec<usize>> =
-        std::collections::HashMap::new();
+    // Build groups from union-find in deterministic order.
+    let mut group_map: std::collections::BTreeMap<usize, Vec<usize>> =
+        std::collections::BTreeMap::new();
     for i in 0..n {
         let root = find(&mut parent, i);
         group_map.entry(root).or_default().push(i);

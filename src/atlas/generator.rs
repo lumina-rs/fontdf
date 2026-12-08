@@ -32,9 +32,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::core::{Bitmap, DistanceFieldFormat, MsdfGenerator, PlaneBounds};
-#[cfg(any(feature = "image", feature = "serde"))]
-use crate::error::Error;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::font::FontSource;
 use crate::math::Point2;
 use crate::packing::{MultiPagePacker, PackedRect, Packing};
@@ -71,6 +69,7 @@ pub struct GlyphRequest {
 /// name glyphs directly, which is what a consumer that shapes its own text needs
 /// — a ligature or a positional form has no codepoint to ask for it by.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub enum Charset {
     /// ASCII printable characters (32-126)
     #[default]
@@ -273,9 +272,35 @@ impl FontAtlasGenerator {
 
     /// Generate an atlas from a font source and character set.
     pub fn generate(&self, font: &impl FontSource, charset: Charset) -> Result<GeneratedAtlas> {
+        if !self.em_size.is_finite() || self.em_size <= 0.0 {
+            return Err(Error::invalid_config(
+                "em_size",
+                "must be positive and finite",
+            ));
+        }
+        if !self.range.is_finite() || self.range <= 0.0 {
+            return Err(Error::invalid_config(
+                "range",
+                "must be positive and finite",
+            ));
+        }
+        if self.max_width == 0 || self.max_height == 0 {
+            return Err(Error::invalid_config(
+                "max_size",
+                "width and height must be greater than 0",
+            ));
+        }
+        let raw_upem = font.units_per_em();
+        if raw_upem == 0 {
+            return Err(Error::invalid_config(
+                "units_per_em",
+                "font units_per_em must be greater than 0",
+            ));
+        }
+        let units_per_em = raw_upem as f32;
+
         let requests = charset.resolve(font);
         let metrics = font.metrics();
-        let units_per_em = font.units_per_em() as f32;
 
         let generator = MsdfGenerator::new();
         let mut packer =
@@ -319,14 +344,14 @@ impl FontAtlasGenerator {
             .iter()
             .map(|_| {
                 // Create page with max dimensions (we'll trim or use actual packed area)
-                // Bitmap::new already initializes to 128 (zero distance encoding)
-                Bitmap::new(self.max_width, self.max_height, self.format)
+                // Bitmap::try_new initializes to 128 (zero distance encoding)
+                Bitmap::try_new(self.max_width, self.max_height, self.format)
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
 
         // If no pages were created (empty charset), create one empty page
         if pages.is_empty() {
-            pages.push(Bitmap::new(1, 1, self.format));
+            pages.push(Bitmap::try_new(1, 1, self.format)?);
         }
 
         // Copy glyph bitmaps to atlas pages
@@ -351,10 +376,10 @@ impl FontAtlasGenerator {
         let page_infos: Vec<PageInfo> = pages
             .iter()
             .enumerate()
-            .map(|(i, _)| PageInfo {
+            .map(|(i, page)| PageInfo {
                 index: u32::try_from(i).unwrap_or(u32::MAX),
-                width: self.max_width,
-                height: self.max_height,
+                width: page.width(),
+                height: page.height(),
                 image: String::new(), // Will be set when saving
             })
             .collect();
@@ -561,18 +586,25 @@ impl GeneratedAtlas {
     /// *and* the metadata. With `image` alone, use [`save_page`](Self::save_page).
     #[cfg(all(feature = "image", feature = "serde"))]
     pub fn save(&mut self, base_name: impl AsRef<Path>) -> Result<()> {
-        use image::{ImageBuffer, Luma, Rgb, Rgba};
-
         let base = base_name.as_ref();
-        // Just the last component: `with_file_name` below puts the page back in the
-        // base path's directory. Building the name from the whole path instead would
-        // nest that directory inside itself -- "out/atlas" wrote its pages to
-        // "out/out/atlas_0.png", which does not exist -- except when the path is
-        // absolute, where the join silently discards the directory and it works.
-        let stem = base.file_name().unwrap_or_default().to_string_lossy();
+        // Just the last component: `with_file_name` below puts each output file back
+        // in the base path's directory. Reject empty or directory-only paths (such
+        // as "", ".", "..", or "/") rather than emitting "_0.png" or "/_0.png".
+        let Some(stem_os) = base.file_name() else {
+            return Err(Error::invalid_argument(format!(
+                "output base path '{}' must end with a file name",
+                base.display()
+            )));
+        };
+        let stem = stem_os.to_string_lossy();
+        if stem.is_empty() {
+            return Err(Error::invalid_argument(
+                "output base path must not be empty",
+            ));
+        }
 
         // Save each page
-        for (i, page) in self.pages.iter().enumerate() {
+        for i in 0..self.pages.len() {
             let image_name = format!("{}_{}.png", stem, i);
             let image_path = base.with_file_name(&image_name);
 
@@ -581,42 +613,22 @@ impl GeneratedAtlas {
                 page_info.image.clone_from(&image_name);
             }
 
-            // Save based on channel count
-            match page.channels() {
-                1 => {
-                    let img: ImageBuffer<Luma<u8>, _> =
-                        ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
-                            .ok_or_else(|| Error::image("Failed to create grayscale image"))?;
-                    img.save(&image_path)
-                        .map_err(|e| Error::image(e.to_string()))?;
-                }
-                3 => {
-                    let img: ImageBuffer<Rgb<u8>, _> =
-                        ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
-                            .ok_or_else(|| Error::image("Failed to create RGB image"))?;
-                    img.save(&image_path)
-                        .map_err(|e| Error::image(e.to_string()))?;
-                }
-                4 => {
-                    let img: ImageBuffer<Rgba<u8>, _> =
-                        ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
-                            .ok_or_else(|| Error::image("Failed to create RGBA image"))?;
-                    img.save(&image_path)
-                        .map_err(|e| Error::image(e.to_string()))?;
-                }
-                _ => return Err(Error::image("Unsupported channel count")),
-            }
+            self.save_page(i, &image_path)?;
         }
 
-        // Save metadata JSON
-        self.save_metadata(base.with_extension("json"))
+        // Append `.json` to the full stem rather than using `with_extension`, so a
+        // base name containing dots (e.g. "my.font") writes "my.font.json" to match
+        // "my.font_0.png" instead of stripping ".font" to "my.json".
+        let metadata_path = base.with_file_name(format!("{}.json", stem));
+        self.save_metadata(metadata_path)
     }
 
     /// Save just the metadata to a JSON file.
     #[cfg(feature = "serde")]
     pub fn save_metadata(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
         let json = self.metadata.to_json_pretty()?;
-        std::fs::write(path, json).map_err(|e| Error::io(e.to_string()))?;
+        std::fs::write(path, json).map_err(|e| Error::output_write(path, e))?;
         Ok(())
     }
 
@@ -630,24 +642,28 @@ impl GeneratedAtlas {
             .get(index)
             .ok_or_else(|| Error::invalid_argument(format!("Page index {} out of range", index)))?;
 
+        let path = path.as_ref();
         match page.channels() {
             1 => {
                 let img: ImageBuffer<Luma<u8>, _> =
-                    ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                    ImageBuffer::from_raw(page.width(), page.height(), page.data())
                         .ok_or_else(|| Error::image("Failed to create grayscale image"))?;
-                img.save(path).map_err(|e| Error::image(e.to_string()))?;
+                img.save(path)
+                    .map_err(|e| Error::image_with_source("Failed to save atlas page", e))?;
             }
             3 => {
                 let img: ImageBuffer<Rgb<u8>, _> =
-                    ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                    ImageBuffer::from_raw(page.width(), page.height(), page.data())
                         .ok_or_else(|| Error::image("Failed to create RGB image"))?;
-                img.save(path).map_err(|e| Error::image(e.to_string()))?;
+                img.save(path)
+                    .map_err(|e| Error::image_with_source("Failed to save atlas page", e))?;
             }
             4 => {
                 let img: ImageBuffer<Rgba<u8>, _> =
-                    ImageBuffer::from_raw(page.width(), page.height(), page.data().to_vec())
+                    ImageBuffer::from_raw(page.width(), page.height(), page.data())
                         .ok_or_else(|| Error::image("Failed to create RGBA image"))?;
-                img.save(path).map_err(|e| Error::image(e.to_string()))?;
+                img.save(path)
+                    .map_err(|e| Error::image_with_source("Failed to save atlas page", e))?;
             }
             _ => return Err(Error::image("Unsupported channel count")),
         }

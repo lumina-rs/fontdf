@@ -30,6 +30,7 @@ use crate::math::{Point2, Shape, ShapeIndex};
 
 /// How hard to look, and whether to consult the outline before acting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ErrorCorrectionMode {
     /// Leave the field alone.
     Disabled,
@@ -49,7 +50,7 @@ pub enum ErrorCorrectionMode {
 }
 
 /// Configuration for error correction.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ErrorCorrectionConfig {
     /// Whether to consult the outline before correcting.
     pub mode: ErrorCorrectionMode,
@@ -150,7 +151,7 @@ pub(crate) fn correct_errors(
                 };
                 let there = decode_texel(bitmap, nx, ny, range);
 
-                let Some(t) = spurious_edge(here, there, config.min_deviation) else {
+                let Some(t) = spurious_edge(here, there, config.min_deviation * range) else {
                     continue;
                 };
 
@@ -520,7 +521,7 @@ mod tests {
                             spurious_edge(
                                 here,
                                 there,
-                                ErrorCorrectionConfig::default().min_deviation
+                                ErrorCorrectionConfig::default().min_deviation * config.range
                             ),
                             None,
                             "false edge left at {size}px between ({x}, {y}) and ({nx}, {ny})"
