@@ -59,12 +59,14 @@ use crate::math::{EdgeSegment, Point2, Rect, Shape, ShapeIndex, SignedDistance};
 /// For text rendering, you typically need to know where the glyph's typographic
 /// origin (baseline cursor position) ended up in the bitmap:
 ///
-/// ```ignore
+/// ```
+/// # use fontdf::{MsdfConfig, MsdfGenerator, Shape};
+/// # let result = MsdfGenerator::new().generate(&mut Shape::new(), &MsdfConfig::new(32, 32));
 /// // Where shape x=0 maps in the bitmap (horizontal origin)
-/// let origin_x = result.translate_x;
+/// let _origin_x = result.translate_x;
 ///
 /// // Where shape y=0 maps in the bitmap (baseline), accounting for Y-flip
-/// let origin_y = (result.bitmap.height() as f32) - result.translate_y;
+/// let _origin_y = (result.bitmap.height() as f32) - result.translate_y;
 /// ```
 #[derive(Debug, Clone)]
 pub struct GeneratedBitmap {
@@ -89,8 +91,11 @@ pub struct GeneratedBitmap {
     /// before the Y-flip is applied during generation.
     ///
     /// To find where the shape's y=0 (baseline) maps in bitmap coordinates:
-    /// ```ignore
-    /// let baseline_in_bitmap = (bitmap.height() as f32) - translate_y;
+    /// ```
+    /// # use fontdf::{MsdfConfig, MsdfGenerator, Shape};
+    /// # let res = MsdfGenerator::new().generate(&mut Shape::new(), &MsdfConfig::new(32, 32));
+    /// # let (bitmap, translate_y) = (&res.bitmap, res.translate_y);
+    /// let _baseline_in_bitmap = (bitmap.height() as f32) - translate_y;
     /// ```
     pub translate_y: f32,
 }
@@ -102,11 +107,14 @@ pub struct GeneratedBitmap {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let x = pen_x + plane_bounds.left * font_size;
-/// let y = baseline_y + plane_bounds.bottom * font_size;
-/// let w = plane_bounds.width() * font_size;
-/// let h = plane_bounds.height() * font_size;
+/// ```
+/// # use fontdf::PlaneBounds;
+/// # let plane_bounds = PlaneBounds::new(-0.02, -0.05, 0.6, 0.75);
+/// # let (pen_x, baseline_y, font_size) = (10.0f32, 100.0f32, 32.0f32);
+/// let _x = pen_x + plane_bounds.left * font_size;
+/// let _y = baseline_y + plane_bounds.bottom * font_size;
+/// let _w = plane_bounds.width() * font_size;
+/// let _h = plane_bounds.height() * font_size;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -207,9 +215,12 @@ pub struct GeneratedGlyph {
     /// Glyph bounds in em units relative to typographic origin (pen position on baseline).
     ///
     /// To position the glyph at render time:
-    /// ```ignore
-    /// let x = pen_x + plane_bounds.left * font_size;
-    /// let y = baseline_y + plane_bounds.bottom * font_size;
+    /// ```
+    /// # use fontdf::PlaneBounds;
+    /// # let plane_bounds = PlaneBounds::new(-0.02, -0.05, 0.6, 0.75);
+    /// # let (pen_x, baseline_y, font_size) = (10.0f32, 100.0f32, 32.0f32);
+    /// let _x = pen_x + plane_bounds.left * font_size;
+    /// let _y = baseline_y + plane_bounds.bottom * font_size;
     /// ```
     pub plane_bounds: PlaneBounds,
 }
@@ -348,15 +359,18 @@ impl MsdfGenerator {
     ///
     /// # Example
     ///
-    /// ```ignore
-    /// use fontdf::{MsdfGenerator, DistanceFieldFormat, Rect, Point2};
+    /// ```
+    /// use fontdf::{Contour, DistanceFieldFormat, MsdfGenerator, Point2, Rect, Shape};
     ///
     /// let generator = MsdfGenerator::new();
-    /// let mut shape = /* shape from font */;
-    /// let glyph_bounds = Rect::new(
-    ///     Point2::new(-0.01, -0.25),  // em units
-    ///     Point2::new(0.5, 0.75),
-    /// );
+    /// let mut contour = Contour::new();
+    /// contour.add_line(Point2::new(0.0, 0.0), Point2::new(0.5, 0.0));
+    /// contour.add_line(Point2::new(0.5, 0.0), Point2::new(0.5, 0.7));
+    /// contour.add_line(Point2::new(0.5, 0.7), Point2::new(0.0, 0.7));
+    /// contour.add_line(Point2::new(0.0, 0.7), Point2::new(0.0, 0.0));
+    /// let mut shape = Shape::new();
+    /// shape.add_contour(contour);
+    /// let glyph_bounds = Rect::new(Point2::new(0.0, 0.0), Point2::new(0.5, 0.7));
     ///
     /// let result = generator.generate_glyph(
     ///     &mut shape,
@@ -366,9 +380,8 @@ impl MsdfGenerator {
     ///     DistanceFieldFormat::Mtsdf,
     /// );
     ///
-    /// // plane_bounds are in em units, ready for text rendering
-    /// let x = pen_x + result.plane_bounds.left * font_size;
-    /// let y = baseline_y + result.plane_bounds.bottom * font_size;
+    /// assert!(result.bitmap.width() > 0);
+    /// assert!(result.plane_bounds.width() > 0.5);
     /// ```
     pub fn generate_glyph(
         &self,
@@ -1032,6 +1045,7 @@ mod tests {
         // the square. A wrap-around edge-coloring bug leaves corner 0 (LOW, LOW)
         // with two identical-color edges, rounding it off like an SDF (~-0.25px)
         // while the other three corners read ~0.0px.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let sample_bilinear = |fx: f32, fy: f32, ch: usize| -> f32 {
             let u = fx - 0.5;
             let v = fy - 0.5;

@@ -466,7 +466,8 @@ impl<'a> FontFace<'a> {
                 continue;
             };
             for subtable in subtables.iter().flatten() {
-                if let Some(value) = Self::extract_gpos_pair_kerning(&subtable, left, right, &context)
+                if let Some(value) =
+                    Self::extract_gpos_pair_kerning(&subtable, left, right, &context)
                 {
                     return Some(value);
                 }

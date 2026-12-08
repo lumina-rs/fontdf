@@ -1,16 +1,13 @@
-//! CLI utilities for the fontdf command-line tool.
-//!
-//! This module provides argument parsing and utilities for the fontdf CLI.
-//! The actual CLI binary is in `src/bin/fontdf.rs`.
+//! Argument parsing and validation for the `fontdf` CLI binary.
 
 use std::path::PathBuf;
 
 use clap::Parser;
 
-use crate::atlas::Charset;
-use crate::core::DistanceFieldFormat;
-use crate::error::{Error, Result};
-use crate::packing::Packing;
+use fontdf::atlas::Charset;
+use fontdf::core::DistanceFieldFormat;
+use fontdf::error::{Error, Result};
+use fontdf::packing::Packing;
 
 /// Command-line arguments for the fontdf tool.
 #[derive(Parser, Debug)]
@@ -82,21 +79,12 @@ impl Args {
     }
 
     /// Size the rayon pool that glyph generation will run on.
-    ///
-    /// Call once, before any parallel work: `build_global` installs the process
-    /// pool and refuses a second install. Without `-j` nothing is installed and
-    /// rayon sizes itself from the available parallelism, which already accounts
-    /// for CPU affinity and cgroup quota -- so the flag is for asking for *fewer*
-    /// threads than the machine has, on a shared or throttled box.
     #[cfg(feature = "rayon")]
     pub fn configure_thread_pool(&self) -> Result<()> {
         let Some(threads) = self.threads else {
             return Ok(());
         };
 
-        // rayon reads 0 as "pick for me", which is not what someone typing it
-        // means -- they either miscomputed a shell expression or expected no
-        // parallelism at all. Neither should be answered with every core.
         if threads == 0 {
             return Err(Error::invalid_config(
                 "threads",
@@ -128,14 +116,10 @@ impl Args {
             return Ok(Charset::Latin1);
         }
 
-        // Every glyph in the font, including those only shaping can select.
         if s == "all-glyphs" {
             return Ok(Charset::AllGlyphs);
         }
 
-        // Glyph ids: glyphs:4,7,100-120. Decimal, because that is what a shaper
-        // and a font inspector both report; the unicode-range form above is the
-        // one that takes hex.
         if let Some(ids_str) = s.strip_prefix("glyphs:") {
             let mut ids = Vec::new();
             for part in ids_str.split(',') {
@@ -163,7 +147,6 @@ impl Args {
             return Ok(Charset::Glyphs(ids));
         }
 
-        // File reference: file:path/to/chars.txt
         if let Some(path) = s.strip_prefix("file:") {
             let contents = std::fs::read_to_string(path).map_err(|e| {
                 Error::invalid_argument(format!("Failed to read charset file '{}': {}", path, e))
@@ -175,7 +158,6 @@ impl Args {
             return Ok(Charset::Custom(chars));
         }
 
-        // Unicode range: unicode-range:XXXX-YYYY or unicode-range:XXXX-YYYY,ZZZZ-WWWW
         if let Some(ranges_str) = s.strip_prefix("unicode-range:") {
             let mut ranges = Vec::new();
             for range_str in ranges_str.split(',') {
@@ -209,7 +191,6 @@ impl Args {
             return Ok(Charset::Ranges(ranges));
         }
 
-        // Otherwise, treat as custom character string
         Ok(Charset::Custom(s.chars().collect()))
     }
 
@@ -254,17 +235,12 @@ mod tests {
         assert!(args(&["--kerning"]).kerning);
     }
 
-    /// Regression: `--kerning` was a plain `bool` flag with `default_value =
-    /// "true"`, so it was always on and `--kerning false` was rejected as an
-    /// unexpected argument -- there was no way to turn extraction off.
     #[test]
     fn kerning_can_be_disabled() {
         assert!(!args(&["--kerning", "false"]).kerning);
         assert!(args(&["--kerning", "true"]).kerning);
     }
 
-    /// `-j` is a request for *fewer* threads than the machine has, so absent
-    /// means "rayon decides" -- not some fixed number this code picked.
     #[cfg(feature = "rayon")]
     #[test]
     fn threads_default_to_the_pool_default() {
@@ -273,9 +249,6 @@ mod tests {
         assert_eq!(args(&["--threads", "4"]).threads, Some(4));
     }
 
-    /// `-j 0` reaches rayon as "use the default", i.e. every core -- the
-    /// opposite of what the number asks for. It has to be refused before it
-    /// gets there, and refused without installing a pool.
     #[cfg(feature = "rayon")]
     #[test]
     fn threads_rejects_zero() {
@@ -301,9 +274,6 @@ mod tests {
         assert!(matches!(charset("all-glyphs"), Charset::AllGlyphs));
     }
 
-    /// A single-id range and the largest id both have to survive: `65535-65535`
-    /// is a legal request, and `start..=end` on `u16` is where an inclusive
-    /// range at the type's ceiling would go wrong if it were written `start..end`.
     #[test]
     fn charset_glyph_range_edges() {
         let Charset::Glyphs(ids) = charset("glyphs:9-9,65534-65535") else {
@@ -321,13 +291,12 @@ mod tests {
         };
 
         bad("glyphs:abc");
-        bad("glyphs:70000"); // past u16
-        bad("glyphs:10-4"); // backwards
-        bad("glyphs:"); // empty
+        bad("glyphs:70000");
+        bad("glyphs:10-4");
+        bad("glyphs:");
+        bad("unicode-range:007A-0041");
     }
 
-    /// The character forms must keep working: `glyphs:` and `all-glyphs` are new
-    /// spellings, not a change to what an ordinary string means.
     #[test]
     fn charset_character_forms_unchanged() {
         assert!(matches!(charset("ascii"), Charset::Ascii));

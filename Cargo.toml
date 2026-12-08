@@ -8,12 +8,21 @@ repository = "https://github.com/lumina-rs/fontdf"
 keywords = ["msdf", "sdf", "font", "distance-field", "text-rendering"]
 categories = ["graphics", "rendering", "game-development"]
 rust-version = "1.85"
-# `docs/` is git-ignored as internal analysis that stays on this machine.
-# SECURITY_AUDIT.md was force-added before that rule and is still tracked, so
-# it was reaching the published tarball -- an internal checklist, open items
-# and all, shipped to every consumer and every vendored copy. Excluding it
-# leaves it in git and keeps it out of the crate.
-exclude = ["docs/"]
+# Keep internal config, CI, agent instructions, local analysis docs, and
+# developer scripts out of the published crates.io tarball.
+exclude = [
+    ".cargo/",
+    ".github/",
+    "CLAUDE.md",
+    "deny.toml",
+    "docs/",
+    "scripts/",
+    "tests/proptests.proptest-regressions",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
@@ -39,9 +48,9 @@ cli-base = ["atlas", "image", "skrifa", "json", "dep:clap"]
 rayon = ["dep:rayon"]
 
 # Serialization: `serde` adds Serialize/Deserialize derives; `json` adds
-# serde_json helpers (`to_json`, `from_json`, `save_metadata`, `save`).
+# serde_json helpers on atlas metadata (`to_json`, `from_json`, `save_metadata`, `save`).
 serde = ["dep:serde"]
-json = ["serde", "dep:serde_json"]
+json = ["atlas", "serde", "dep:serde_json"]
 
 [dependencies]
 # Optional: Font parsing

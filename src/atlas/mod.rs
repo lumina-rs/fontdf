@@ -5,18 +5,25 @@
 //!
 //! # Example
 //!
-//! ```ignore
-//! use fontdf::atlas::{FontAtlasGenerator, Charset};
-//! use fontdf::ttf_parser_bridge::TtfFontSource;
+//! ```no_run
+//! # #[cfg(all(feature = "skrifa", feature = "image", feature = "json"))]
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use fontdf::atlas::{Charset, FontAtlasGenerator};
+//! use fontdf::skrifa_bridge::SkrifaFontSource;
 //!
-//! let face = ttf_parser::Face::parse(&font_data, 0)?;
-//! let source = TtfFontSource::new(&face);
+//! let font_data = std::fs::read("font.ttf")?;
+//! let font = skrifa::FontRef::new(&font_data)?;
+//! let source = SkrifaFontSource::new(&font);
 //!
-//! let atlas = FontAtlasGenerator::new()
+//! let mut atlas = FontAtlasGenerator::new()
 //!     .with_em_size(48.0)
 //!     .generate(&source, Charset::Ascii)?;
 //!
 //! atlas.save("my-font")?;
+//! # Ok(())
+//! # }
+//! # #[cfg(not(all(feature = "skrifa", feature = "image", feature = "json")))]
+//! # fn main() {}
 //! ```
 
 pub mod generator;

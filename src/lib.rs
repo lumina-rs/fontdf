@@ -24,30 +24,38 @@
 //!
 //! ## Example
 //!
-//! ```ignore
-//! use fontdf::{MsdfGenerator, MsdfConfig, Shape};
+//! ```
+//! use fontdf::{Contour, MsdfConfig, MsdfGenerator, Point2, Shape};
 //!
-//! // Create a generator with default settings
+//! // Build a square shape manually (or extract one from a font via `skrifa`/`swash`)
+//! let mut contour = Contour::new();
+//! contour.add_line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
+//! contour.add_line(Point2::new(10.0, 0.0), Point2::new(10.0, 10.0));
+//! contour.add_line(Point2::new(10.0, 10.0), Point2::new(0.0, 10.0));
+//! contour.add_line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
+//! let mut shape = Shape::new();
+//! shape.add_contour(contour);
+//!
+//! // Generate MSDF
 //! let generator = MsdfGenerator::default();
-//!
-//! // Generate MSDF from a shape (obtained from font or constructed manually)
 //! let config = MsdfConfig::default();
 //! let result = generator.generate(&mut shape, &config);
 //!
 //! // Use the bitmap and transform data
 //! let pixels: &[u8] = result.bitmap.data();
-//! let scale = result.scale;
-//! let origin_x = result.translate_x;
+//! assert_eq!(pixels.len(), 32 * 32 * 3);
+//! assert!(result.scale > 0.0);
 //! ```
 //!
 //! ## Features
 //!
-//! - `swash` - Integration with the swash crate for cosmic-text compatibility
-//! - `ttf-parser` - Lightweight font parsing via ttf-parser
-//! - `image` - PNG export via the image crate
+//! - `skrifa` - Pure-Rust OpenType/TrueType parsing via `skrifa` (outlines, metrics, kerning)
+//! - `swash` - Integration with `swash` for `cosmic-text` compatibility
+//! - `image` - PNG export via the `image` crate
 //! - `atlas` - Font atlas generation utilities
 //! - `rayon` - Parallel batch generation
-//! - `serde` - JSON serialization for metrics and atlas data
+//! - `serde` - `Serialize` / `Deserialize` derives for metrics and atlas metadata
+//! - `json` - JSON serialization helpers (`serde` + `serde_json`)
 //! - `cli` - Command-line tool for atlas generation (`cli-base` + `rayon`)
 //! - `cli-base` - The same tool without a thread pool, for thread-free builds
 
@@ -87,9 +95,6 @@ pub use atlas::{
     ATLAS_FORMAT_VERSION, AtlasBounds, AtlasInfo, AtlasMetadata, Charset, FontAtlasGenerator,
     FontMetricsEm, GeneratedAtlas, GlyphRequest, KerningPairEm, PackedGlyph, PageInfo,
 };
-
-#[cfg(feature = "cli-base")]
-pub mod cli;
 
 // Re-export error types at crate root
 pub use crate::error::{Error, Result};

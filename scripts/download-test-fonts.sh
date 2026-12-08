@@ -54,7 +54,7 @@ fetch_font "JetBrainsMono-Regular.ttf" \
     "JetBrains Mono (TTF)"
 
 # Inter - popular UI font. Upstream removed the static instances from
-# docs/font-files, so this is the variable font; ttf-parser reads its default
+# docs/font-files, so this is the variable font; skrifa reads its default
 # instance. Nothing in the test suite requires it.
 fetch_font "InterVariable.ttf" \
     "https://github.com/rsms/inter/raw/master/docs/font-files/InterVariable.ttf" \

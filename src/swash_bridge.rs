@@ -6,24 +6,26 @@
 //!
 //! # Example
 //!
-//! ```ignore
+//! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use fontdf::{MsdfGenerator, MsdfConfig, swash_bridge::SwashShape};
 //! use swash::FontRef;
 //!
 //! let font_data = std::fs::read("font.ttf")?;
-//! let font = FontRef::from_index(&font_data, 0).unwrap();
+//! let font = FontRef::from_index(&font_data, 0).ok_or("invalid font")?;
 //!
 //! let glyph_id = font.charmap().map('A');
-//! let shape = SwashShape::from_glyph(&font, glyph_id, 48.0)?;
+//! let shape = SwashShape::from_glyph(&font, glyph_id, 48.0).ok_or("no outline")?;
 //! let mut shape = shape.into_shape();
 //!
 //! let generator = MsdfGenerator::new();
 //! let config = MsdfConfig::new(48, 48);
 //! let result = generator.generate(&mut shape, &config);
 //!
-//! // Access the bitmap and transform
-//! let bitmap = result.bitmap;
-//! let origin_x = result.translate_x;
+//! let _bitmap = result.bitmap;
+//! let _origin_x = result.translate_x;
+//! # Ok(())
+//! # }
 //! ```
 
 use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
@@ -138,22 +140,23 @@ impl From<SwashShape> for Shape {
 }
 
 impl FontMetrics {
-    /// Extract font metrics from a swash FontRef.
-    ///
-    /// This provides parity with `FontFace::metrics()` from the ttf-parser bridge.
+    /// Extract font metrics from a swash `FontRef`.
     ///
     /// Note: swash handles kerning through shaping, not direct table access.
-    /// For kerning data, use the ttf-parser bridge with `FontFace::kerning()`.
+    /// For direct kerning table access, use the `skrifa` backend.
     ///
     /// # Example
     ///
-    /// ```ignore
+    /// ```no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use fontdf::metrics::FontMetrics;
     /// use swash::FontRef;
     ///
     /// let font_data = std::fs::read("font.ttf")?;
-    /// let font = FontRef::from_index(&font_data, 0).unwrap();
-    /// let metrics = FontMetrics::from_swash(&font);
+    /// let font = FontRef::from_index(&font_data, 0).ok_or("invalid font")?;
+    /// let _metrics = FontMetrics::from_swash(&font);
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn from_swash(font: &FontRef) -> Self {
         let metrics = font.metrics(&[]);

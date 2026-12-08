@@ -1,23 +1,30 @@
 //! Font source abstraction for atlas generation.
 //!
 //! This module provides the [`FontSource`] trait which abstracts over different
-//! font parsing backends (swash, ttf-parser, etc.) to enable generic atlas generation.
+//! font parsing backends (`skrifa`, `swash`, or custom sources) to enable generic
+//! atlas generation.
 //!
 //! # Example
 //!
-//! ```ignore
+//! ```no_run
+//! # #[cfg(feature = "skrifa")]
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use fontdf::font::FontSource;
-//! use fontdf::ttf_parser_bridge::TtfFontSource;
-//! use ttf_parser::Face;
+//! use fontdf::skrifa_bridge::SkrifaFontSource;
+//! use skrifa::FontRef;
 //!
 //! let data = std::fs::read("font.ttf")?;
-//! let face = Face::parse(&data, 0)?;
-//! let source = TtfFontSource::new(&face);
+//! let font = FontRef::new(&data)?;
+//! let source = SkrifaFontSource::new(&font);
 //!
-//! // Use the generic interface
-//! let metrics = source.metrics();
-//! let glyph_id = source.glyph_id('A').unwrap();
-//! let outline = source.outline(glyph_id).unwrap();
+//! let _metrics = source.metrics();
+//! if let Some(glyph_id) = source.glyph_id('A') {
+//!     let _outline = source.outline(glyph_id);
+//! }
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "skrifa"))]
+//! # fn main() {}
 //! ```
 
 use crate::math::{Rect, Shape};

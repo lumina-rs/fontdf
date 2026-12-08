@@ -43,6 +43,25 @@ jobs:
       # library: without it a `cargo test` build can be full of warnings nobody
       # sees, and the examples drift out of line with the crate's own rules.
       - run: cargo clippy --all-features --all-targets -- -D warnings
+      # Check rustdoc under both minimal and full features so broken intra-doc
+      # links across feature gates never reach docs.rs.
+      - run: cargo doc --no-deps --no-default-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+      - run: cargo doc --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo check --no-default-features
+      - run: cargo check --all-features
 
   # Every feature on its own, enumerated by cargo-hack rather than listed here,
   # so a feature added later is covered without anyone remembering to extend a
@@ -71,7 +90,7 @@ jobs:
           RUSTFLAGS: "-D warnings"
 
   # Combinations, which --each-feature cannot infer: a call gated on one feature
-  # reaching into another (GeneratedAtlas::save needs both `image` and `serde`)
+  # reaching into another (GeneratedAtlas::save needs both `image` and `json`)
   # is invisible to every build that has one feature at a time, and to
   # `--all-features`, which has them all. These are the sets a user picks.
   features:
@@ -80,11 +99,12 @@ jobs:
       fail-fast: false
       matrix:
         features:
-          - "atlas,ttf-parser"
-          - "atlas,ttf-parser,image"
-          - "atlas,ttf-parser,serde"
-          - "atlas,ttf-parser,image,serde"
-          - "atlas,ttf-parser,image,serde,rayon"
+          - "atlas,skrifa"
+          - "atlas,skrifa,image"
+          - "atlas,skrifa,serde"
+          - "atlas,skrifa,json"
+          - "atlas,skrifa,image,json"
+          - "atlas,skrifa,image,json,rayon"
           - "atlas,swash"
     steps:
       - uses: actions/checkout@v4

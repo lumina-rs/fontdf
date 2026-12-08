@@ -25,11 +25,23 @@
 //! `--threads`/`-j` exists only in a build with the `rayon` feature (which the
 //! `cli` feature turns on); a `cli-base` build is single-threaded.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+
+mod cli;
+
 use std::fs;
 use std::process::ExitCode;
 
+use cli::Args;
 use fontdf::atlas::FontAtlasGenerator;
-use fontdf::cli::Args;
 use fontdf::error::{Error, Result};
 use fontdf::skrifa_bridge::SkrifaFontSource;
 

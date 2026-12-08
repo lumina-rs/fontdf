@@ -22,7 +22,7 @@ Reports that don't count: slow generation of a genuinely large atlas, and a pani
 
 ## Supported Versions
 
-Pre-1.0 and unreleased. Fixes land on `main`; there are no maintained release branches to backport to.
+Pre-1.0. Fixes land on `main`; there are no maintained release branches to backport to.
 
 ## Dependency Auditing
 

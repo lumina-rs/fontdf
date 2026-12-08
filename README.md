@@ -6,7 +6,7 @@ Generate high-quality signed distance fields from TrueType/OpenType fonts for re
 
 ## Features
 
-- **Pure Rust** - No C dependencies, no build complexity
+- **Pure Rust, zero default dependencies** - No C dependencies, no build script, zero external crates unless you opt into a feature
 - **Multiple formats** - SDF, MSDF, and MTSDF output
 - **Sharp corners** - MSDF preserves sharp corners through edge coloring
 - **Variable-size glyphs** - Tight-fitting bitmaps for efficient atlas space
@@ -32,12 +32,12 @@ Generate high-quality signed distance fields from TrueType/OpenType fonts for re
 
 ```rust
 use fontdf::atlas::{FontAtlasGenerator, Charset};
-use fontdf::ttf_parser_bridge::TtfFontSource;
+use fontdf::skrifa_bridge::SkrifaFontSource;
 use fontdf::DistanceFieldFormat;
 
 let font_data = std::fs::read("font.ttf")?;
-let face = ttf_parser::Face::parse(&font_data, 0)?;
-let font_source = TtfFontSource::new(&face);
+let font = skrifa::FontRef::new(&font_data)?;
+let font_source = SkrifaFontSource::new(&font);
 
 let mut atlas = FontAtlasGenerator::new()
     .with_format(DistanceFieldFormat::Msdf)
@@ -219,13 +219,13 @@ For custom use cases, you can generate individual glyph bitmaps:
 
 ```rust
 use fontdf::{MsdfGenerator, MsdfConfig, DistanceFieldFormat};
-use fontdf::ttf_parser_bridge::TtfShape;
+use fontdf::skrifa_bridge::SkrifaShape;
 
 let font_data = std::fs::read("font.ttf")?;
-let face = ttf_parser::Face::parse(&font_data, 0)?;
+let font = skrifa::FontRef::new(&font_data)?;
 
 // Extract glyph shape
-let shape = TtfShape::from_char(&face, 'A').unwrap();
+let shape = SkrifaShape::from_char(&font, 'A').unwrap();
 let mut shape = shape.into_shape_scaled(48.0);
 
 // Generate MSDF
@@ -265,10 +265,11 @@ fn fs_main(in: VertexInput) -> @location(0) vec4<f32> {
 
 ```toml
 [dependencies]
+# Core generator only (zero external dependencies)
 fontdf = "0.1"
 
-# With ttf-parser (lightweight font parsing)
-fontdf = { version = "0.1", features = ["ttf-parser"] }
+# With skrifa (pure-Rust OpenType/TrueType parsing + kerning)
+fontdf = { version = "0.1", features = ["skrifa"] }
 
 # With swash (for cosmic-text users)
 fontdf = { version = "0.1", features = ["swash"] }
@@ -276,14 +277,17 @@ fontdf = { version = "0.1", features = ["swash"] }
 # With PNG export
 fontdf = { version = "0.1", features = ["image"] }
 
-# With JSON serialization
+# With serde derives only (no serde_json dependency)
 fontdf = { version = "0.1", features = ["serde"] }
 
-# Full atlas generation
-fontdf = { version = "0.1", features = ["atlas", "ttf-parser", "image", "serde"] }
+# With JSON helpers (to_json / from_json / save_metadata)
+fontdf = { version = "0.1", features = ["json"] }
+
+# Full atlas generation with PNG + JSON export
+fontdf = { version = "0.1", features = ["atlas", "skrifa", "image", "json"] }
 
 # Parallel glyph generation across a rayon thread pool (output is unchanged)
-fontdf = { version = "0.1", features = ["atlas", "ttf-parser", "rayon"] }
+fontdf = { version = "0.1", features = ["atlas", "skrifa", "rayon"] }
 
 # CLI tool
 fontdf = { version = "0.1", features = ["cli"] }
@@ -322,14 +326,14 @@ See the `examples/` directory:
 Run examples with:
 
 ```bash
-cargo run --example font_atlas --features "ttf-parser image atlas serde"
+cargo run --example font_atlas --features "skrifa image atlas json"
 ```
 
 Each example declares the features it needs, so running one without them names
 the missing set rather than failing to compile:
 
 ```
-error: target `font_atlas` in package `fontdf` requires the features: `atlas`, `ttf-parser`, `image`, `serde`
+error: target `font_atlas` in package `fontdf` requires the features: `atlas`, `skrifa`, `image`, `json`
 ```
 
 They read fonts from `tests/fonts/` at runtime; see `tests/fonts/README.md`.

@@ -451,10 +451,7 @@ fn test_save_to_relative_subdirectory_and_dotted_stem() {
         nested.join("my.atlas.json").is_file(),
         "metadata not written"
     );
-    assert!(
-        nested.join("my.atlas_0.png").is_file(),
-        "page not written"
-    );
+    assert!(nested.join("my.atlas_0.png").is_file(), "page not written");
 
     for page in &atlas.metadata().atlas.pages {
         assert_eq!(
@@ -467,7 +464,10 @@ fn test_save_to_relative_subdirectory_and_dotted_stem() {
         );
     }
 
-    assert!(atlas.save("").is_err(), "empty base path should be rejected");
+    assert!(
+        atlas.save("").is_err(),
+        "empty base path should be rejected"
+    );
     assert!(
         atlas.save("/").is_err(),
         "directory-only base path should be rejected"

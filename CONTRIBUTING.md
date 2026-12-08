@@ -103,6 +103,8 @@ Then run what your change touches:
 cargo test --all-features
 cargo clippy --all-features --all-targets -- -D warnings
 cargo fmt --check
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 ```
 
 CI also runs the feature matrix from both ends, and a new feature or a new `cfg` gate is

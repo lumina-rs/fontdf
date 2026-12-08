@@ -293,7 +293,10 @@ mod tests {
         for &c in corners {
             let prev = contour.edges[(c + n - 1) % n].color();
             let curr = contour.edges[c].color();
-            assert_ne!(prev, curr, "corner {c} has identical adjacent colors {prev:?}");
+            assert_ne!(
+                prev, curr,
+                "corner {c} has identical adjacent colors {prev:?}"
+            );
             assert!(
                 (prev.red || curr.red) && (prev.green || curr.green) && (prev.blue || curr.blue),
                 "corner {c} missing RGB channel: prev={prev:?}, curr={curr:?}"
