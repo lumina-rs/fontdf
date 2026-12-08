@@ -42,9 +42,6 @@ rayon = ["dep:rayon"]
 serde = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
-# Always included - minimal core
-glam = "0.33"
-
 # Optional: Font parsing
 swash = { version = "0.2", optional = true }
 ttf-parser = { version = "0.25", optional = true }

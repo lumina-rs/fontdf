@@ -17,7 +17,7 @@ pub(crate) mod intersection;
 
 pub use contour::{Contour, EdgeSegment, Winding};
 pub use distance::SignedDistance;
-pub use point::Point2;
+pub use point::{Point2, Vec2};
 pub use rect::Rect;
 pub use segment::{CubicSegment, EdgeColor, LineSegment, QuadraticSegment, Segment};
 pub use shape::{Shape, ShapeError, ShapeIndex};

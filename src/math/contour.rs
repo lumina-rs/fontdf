@@ -5,8 +5,7 @@
 //! has two contours: the outer ring and the inner hole).
 
 use super::segment::{CubicSegment, EdgeColor, LineSegment, QuadraticSegment, Segment};
-use super::{Point2, Rect, SignedDistance};
-use glam::Vec2;
+use super::{Point2, Rect, SignedDistance, Vec2};
 
 /// Winding direction of a contour.
 ///

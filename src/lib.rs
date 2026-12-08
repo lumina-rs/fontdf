@@ -102,7 +102,7 @@ pub use crate::core::{
 
 pub use crate::math::{
     Contour, CubicSegment, EdgeColor, EdgeSegment, LineSegment, Point2, QuadraticSegment, Rect,
-    Shape, ShapeError, SignedDistance, Winding,
+    Shape, ShapeError, SignedDistance, Vec2, Winding,
 };
 
 pub use crate::metrics::{

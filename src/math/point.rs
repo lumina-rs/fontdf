@@ -1,10 +1,147 @@
-//! 2D point and vector type.
+//! 2D point and vector types.
 //!
-//! We use glam's Vec2 internally but provide our own Point2 type for semantic clarity.
-//! Points represent positions, while Vec2 represents directions/offsets.
+//! `Point2` represents positions in 2D space, while `Vec2` represents
+//! directions and offsets.
 
-use glam::Vec2;
-use std::ops::{Add, Mul, Neg, Sub};
+use std::ops::{Add, Div, Mul, Neg, Sub};
+
+/// A 2D vector representing a direction or offset.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Vec2 {
+    /// X component
+    pub x: f32,
+    /// Y component
+    pub y: f32,
+}
+
+impl Vec2 {
+    /// Zero vector (0, 0)
+    pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
+
+    /// Create a new vector
+    #[inline]
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+
+    /// Dot product with another vector
+    #[inline]
+    pub fn dot(self, other: Self) -> f32 {
+        self.x * other.x + self.y * other.y
+    }
+
+    /// 2D perpendicular dot product (signed cross product magnitude): `x * other.y - y * other.x`
+    #[inline]
+    pub fn perp_dot(self, other: Self) -> f32 {
+        self.x * other.y - self.y * other.x
+    }
+
+    /// Squared Euclidean length
+    #[inline]
+    pub fn length_squared(self) -> f32 {
+        self.x * self.x + self.y * self.y
+    }
+
+    /// Euclidean length
+    #[inline]
+    pub fn length(self) -> f32 {
+        self.length_squared().sqrt()
+    }
+
+    /// Returns a unit-length vector in the same direction, or [`Vec2::ZERO`]
+    /// if the length is zero or non-finite.
+    #[inline]
+    pub fn normalize_or_zero(self) -> Self {
+        let rcp = self.length().recip();
+        if rcp.is_finite() && rcp > 0.0 {
+            self * rcp
+        } else {
+            Self::ZERO
+        }
+    }
+}
+
+impl Add for Vec2 {
+    type Output = Self;
+
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        Self::new(self.x + rhs.x, self.y + rhs.y)
+    }
+}
+
+impl Sub for Vec2 {
+    type Output = Self;
+
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        Self::new(self.x - rhs.x, self.y - rhs.y)
+    }
+}
+
+impl Mul<f32> for Vec2 {
+    type Output = Self;
+
+    #[inline]
+    fn mul(self, rhs: f32) -> Self {
+        Self::new(self.x * rhs, self.y * rhs)
+    }
+}
+
+impl Mul<Vec2> for f32 {
+    type Output = Vec2;
+
+    #[inline]
+    fn mul(self, rhs: Vec2) -> Vec2 {
+        Vec2::new(self * rhs.x, self * rhs.y)
+    }
+}
+
+impl Div<f32> for Vec2 {
+    type Output = Self;
+
+    #[inline]
+    fn div(self, rhs: f32) -> Self {
+        Self::new(self.x / rhs, self.y / rhs)
+    }
+}
+
+impl Neg for Vec2 {
+    type Output = Self;
+
+    #[inline]
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y)
+    }
+}
+
+impl From<(f32, f32)> for Vec2 {
+    #[inline]
+    fn from((x, y): (f32, f32)) -> Self {
+        Self::new(x, y)
+    }
+}
+
+impl From<[f32; 2]> for Vec2 {
+    #[inline]
+    fn from([x, y]: [f32; 2]) -> Self {
+        Self::new(x, y)
+    }
+}
+
+impl From<Vec2> for (f32, f32) {
+    #[inline]
+    fn from(v: Vec2) -> Self {
+        (v.x, v.y)
+    }
+}
+
+impl From<Vec2> for [f32; 2] {
+    #[inline]
+    fn from(v: Vec2) -> Self {
+        [v.x, v.y]
+    }
+}
 
 /// A 2D point in the coordinate space.
 ///
@@ -28,13 +165,13 @@ impl Point2 {
         Self { x, y }
     }
 
-    /// Create from a glam Vec2
+    /// Create from a [`Vec2`]
     #[inline]
     pub const fn from_vec2(v: Vec2) -> Self {
         Self { x: v.x, y: v.y }
     }
 
-    /// Convert to a glam Vec2
+    /// Convert to a [`Vec2`]
     #[inline]
     pub const fn to_vec2(self) -> Vec2 {
         Vec2::new(self.x, self.y)

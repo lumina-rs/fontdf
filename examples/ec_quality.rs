@@ -414,7 +414,7 @@ fn corners(shape: &Shape) -> Vec<Point2> {
             let incoming = edge.direction(1.0);
             let outgoing = next.direction(0.0);
             let (a, b) = (incoming.normalize_or_zero(), outgoing.normalize_or_zero());
-            if a == glam::Vec2::ZERO || b == glam::Vec2::ZERO {
+            if a == fontdf::Vec2::ZERO || b == fontdf::Vec2::ZERO {
                 continue;
             }
             // cross and dot give a signed turn; only its magnitude matters here.

@@ -5,8 +5,7 @@
 //! needed for SDF generation: computing the signed distance from an arbitrary
 //! point to the segment.
 
-use super::{Point2, SignedDistance};
-use glam::Vec2;
+use super::{Point2, SignedDistance, Vec2};
 
 /// Enum wrapper for concrete segment types.
 ///

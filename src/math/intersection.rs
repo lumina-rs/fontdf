@@ -6,9 +6,7 @@
 //! - Line-Cubic: Cubic equation solving (Cardano's formula)
 //! - Curve-Curve: Recursive subdivision method
 
-use super::Point2;
-use super::Rect;
-use glam::Vec2;
+use super::{Point2, Rect, Vec2};
 
 /// Result of an intersection test.
 #[derive(Debug, Clone, Copy, PartialEq)]

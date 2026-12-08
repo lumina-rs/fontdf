@@ -11,8 +11,7 @@
 //! 4. At corners, ensure all three colors meet
 
 use crate::math::segment::EdgeColor;
-use crate::math::{Contour, Shape};
-use glam::Vec2;
+use crate::math::{Contour, Shape, Vec2};
 use std::f32::consts::PI;
 
 use super::planarizer::ForcedCorners;
