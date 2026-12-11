@@ -148,7 +148,10 @@ cast_sign_loss = "warn"
 cast_possible_wrap = "warn"
 
 [profile.release]
-lto = true
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 
 # Line tables keep file:line in panics and backtraces; full DWARF adds only the
 # variable-level info a debugger reads, and is ~95% of a debug binary.
