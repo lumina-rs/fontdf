@@ -1,4 +1,4 @@
-# Claude Code Context for fontdf
+# Agent Context for fontdf
 
 ## Commits
 
