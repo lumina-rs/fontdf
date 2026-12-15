@@ -74,6 +74,9 @@ pub struct MsdfConfig {
     pub error_correction: ErrorCorrectionConfig,
 }
 
+/// Default corner-detection angle threshold (3 degrees, in radians).
+pub(crate) const DEFAULT_ANGLE_THRESHOLD: f32 = 3.0 * PI / 180.0;
+
 impl Default for MsdfConfig {
     fn default() -> Self {
         Self {
@@ -83,7 +86,7 @@ impl Default for MsdfConfig {
             scale: None,
             translate: None,
             format: DistanceFieldFormat::Msdf,
-            angle_threshold: 3.0 * PI / 180.0, // 3 degrees
+            angle_threshold: DEFAULT_ANGLE_THRESHOLD,
             error_correction: ErrorCorrectionConfig::default(),
         }
     }

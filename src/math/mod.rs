@@ -15,6 +15,8 @@ pub mod segment;
 // Internal module for intersection calculations (used by planarizer)
 pub(crate) mod intersection;
 
+#[cfg(any(feature = "skrifa", feature = "swash"))]
+pub(crate) use contour::ContourBuilder;
 pub use contour::{Contour, EdgeSegment, Winding};
 pub use distance::SignedDistance;
 pub use point::{Point2, Vec2};

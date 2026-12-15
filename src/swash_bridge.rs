@@ -28,9 +28,8 @@
 //! # }
 //! ```
 
-use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
-use crate::math::{Contour, EdgeSegment, Point2, Shape};
-use crate::metrics::{FontMetrics, LineMetrics};
+use crate::math::{Contour, ContourBuilder, Point2, Shape};
+use crate::metrics::{FontMetrics, LineMetrics, to_i16_font_units, to_u16_font_units};
 use swash::scale::ScaleContext;
 use swash::zeno::{Command, PathData};
 use swash::{FontRef, GlyphId};
@@ -161,23 +160,11 @@ impl FontMetrics {
     pub fn from_swash(font: &FontRef) -> Self {
         let metrics = font.metrics(&[]);
 
-        // Swash reports metrics as f32; the ttf-parser convention this type
-        // follows stores them as i16 font units. Valid fonts stay well
-        // within i16 (units_per_em caps at 16384); rounding first and
-        // saturating at the type bounds makes the cast lossless in practice
-        // and sound in the degenerate case.
-        #[allow(clippy::cast_possible_truncation)]
-        fn font_units(value: f32) -> i16 {
-            value
-                .round()
-                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
-        }
-
         // swash provides underline/strikeout via metrics
         let underline = if metrics.underline_offset != 0.0 || metrics.stroke_size != 0.0 {
             Some(LineMetrics {
-                position: font_units(metrics.underline_offset),
-                thickness: font_units(metrics.stroke_size),
+                position: to_i16_font_units(metrics.underline_offset),
+                thickness: to_i16_font_units(metrics.stroke_size),
             })
         } else {
             None
@@ -185,8 +172,8 @@ impl FontMetrics {
 
         let strikeout = if metrics.strikeout_offset != 0.0 || metrics.stroke_size != 0.0 {
             Some(LineMetrics {
-                position: font_units(metrics.strikeout_offset),
-                thickness: font_units(metrics.stroke_size),
+                position: to_i16_font_units(metrics.strikeout_offset),
+                thickness: to_i16_font_units(metrics.stroke_size),
             })
         } else {
             None
@@ -194,19 +181,19 @@ impl FontMetrics {
 
         Self {
             units_per_em: metrics.units_per_em,
-            ascender: font_units(metrics.ascent),
+            ascender: to_i16_font_units(metrics.ascent),
             // swash returns descent as positive, but our convention
             // is that descender is negative for distance below the baseline.
             // Negate before clamping to i16 so `-i16::MIN` cannot overflow.
-            descender: font_units(-metrics.descent),
-            line_gap: font_units(metrics.leading),
+            descender: to_i16_font_units(-metrics.descent),
+            line_gap: to_i16_font_units(metrics.leading),
             cap_height: if metrics.cap_height != 0.0 {
-                Some(font_units(metrics.cap_height))
+                Some(to_i16_font_units(metrics.cap_height))
             } else {
                 None
             },
             x_height: if metrics.x_height != 0.0 {
-                Some(font_units(metrics.x_height))
+                Some(to_i16_font_units(metrics.x_height))
             } else {
                 None
             },
@@ -218,75 +205,19 @@ impl FontMetrics {
 
 /// Convert a swash/zeno path to fontdf contours.
 fn convert_path_to_contours(path: impl PathData) -> Vec<Contour> {
-    let mut contours = Vec::new();
-    let mut current_contour = Contour::new();
-    let mut current_point = Point2::ZERO;
-    let mut contour_start = Point2::ZERO;
+    let mut builder = ContourBuilder::new();
 
     for command in path.commands() {
         match command {
-            Command::MoveTo(p) => {
-                // Start a new contour
-                if !current_contour.is_empty() {
-                    contours.push(current_contour);
-                    current_contour = Contour::new();
-                }
-                current_point = Point2::new(p.x, p.y);
-                contour_start = current_point;
-            }
-            Command::LineTo(p) => {
-                let end = Point2::new(p.x, p.y);
-                if current_point.distance(end) > 1e-6 {
-                    current_contour
-                        .add_edge(EdgeSegment::Line(LineSegment::new(current_point, end)));
-                }
-                current_point = end;
-            }
-            Command::QuadTo(c, p) => {
-                let control = Point2::new(c.x, c.y);
-                let end = Point2::new(p.x, p.y);
-                current_contour.add_edge(EdgeSegment::Quadratic(QuadraticSegment::new(
-                    current_point,
-                    control,
-                    end,
-                )));
-                current_point = end;
-            }
-            Command::CurveTo(c1, c2, p) => {
-                let control1 = Point2::new(c1.x, c1.y);
-                let control2 = Point2::new(c2.x, c2.y);
-                let end = Point2::new(p.x, p.y);
-                current_contour.add_edge(EdgeSegment::Cubic(CubicSegment::new(
-                    current_point,
-                    control1,
-                    control2,
-                    end,
-                )));
-                current_point = end;
-            }
-            Command::Close => {
-                // Close the contour by adding a line back to start if needed
-                if current_point.distance(contour_start) > 1e-6 {
-                    current_contour.add_edge(EdgeSegment::Line(LineSegment::new(
-                        current_point,
-                        contour_start,
-                    )));
-                }
-                if !current_contour.is_empty() {
-                    contours.push(current_contour);
-                    current_contour = Contour::new();
-                }
-                current_point = contour_start;
-            }
+            Command::MoveTo(p) => builder.move_to(p.x, p.y),
+            Command::LineTo(p) => builder.line_to(p.x, p.y),
+            Command::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
+            Command::CurveTo(c1, c2, p) => builder.curve_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
+            Command::Close => builder.close(),
         }
     }
 
-    // Handle unclosed contours
-    if !current_contour.is_empty() {
-        contours.push(current_contour);
-    }
-
-    contours
+    builder.finish()
 }
 
 /// Extract all printable ASCII glyphs from a font.
@@ -412,11 +343,7 @@ impl<'a> FontSource for SwashFontSource<'a> {
         // swash provides advance in font units when no size is specified
         let glyph_metrics = self.font.glyph_metrics(&[]);
         let advance = glyph_metrics.advance_width(glyph_id);
-        // advance_width returns f32 font units; advances are non-negative
-        // and far below u16::MAX for valid fonts — round and saturate.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let advance = advance.round().clamp(0.0, f32::from(u16::MAX)) as u16;
-        Some(advance)
+        Some(to_u16_font_units(advance))
     }
 
     fn bounds(&self, glyph_id: u16) -> Option<Rect> {

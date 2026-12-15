@@ -117,6 +117,31 @@ impl EdgeSegment {
     pub fn sample(&self, t: f32) -> Point2 {
         self.as_segment().sample(t)
     }
+
+    /// Return a copy of this edge scaled uniformly about the origin by `scale`,
+    /// preserving its color.
+    pub fn scale(&self, scale: f32) -> Self {
+        match self {
+            EdgeSegment::Line(l) => EdgeSegment::Line(LineSegment::with_color(
+                Point2::new(l.p0.x * scale, l.p0.y * scale),
+                Point2::new(l.p1.x * scale, l.p1.y * scale),
+                l.color,
+            )),
+            EdgeSegment::Quadratic(q) => EdgeSegment::Quadratic(QuadraticSegment::with_color(
+                Point2::new(q.p0.x * scale, q.p0.y * scale),
+                Point2::new(q.p1.x * scale, q.p1.y * scale),
+                Point2::new(q.p2.x * scale, q.p2.y * scale),
+                q.color,
+            )),
+            EdgeSegment::Cubic(c) => EdgeSegment::Cubic(CubicSegment::with_color(
+                Point2::new(c.p0.x * scale, c.p0.y * scale),
+                Point2::new(c.p1.x * scale, c.p1.y * scale),
+                Point2::new(c.p2.x * scale, c.p2.y * scale),
+                Point2::new(c.p3.x * scale, c.p3.y * scale),
+                c.color,
+            )),
+        }
+    }
 }
 
 /// A closed contour made of connected edge segments.
@@ -338,6 +363,107 @@ impl Contour {
             self.cached_winding = Some(w.reverse());
         }
     }
+
+    /// Scale all edges in this contour uniformly about the origin by `scale`,
+    /// preserving edge colors.
+    pub fn scale(&mut self, scale: f32) {
+        for edge in &mut self.edges {
+            *edge = edge.scale(scale);
+        }
+        self.cached_winding = None;
+    }
+}
+
+/// Incremental builder that turns pen/path outline commands into [`Contour`]s.
+///
+/// Shared by font-parsing bridges (`skrifa`, `swash`) so line deduplication
+/// (`1e-6`) and contour closing follow identical rules regardless of backend.
+#[cfg(any(feature = "skrifa", feature = "swash", test))]
+pub(crate) struct ContourBuilder {
+    contours: Vec<Contour>,
+    current_contour: Contour,
+    current_point: Point2,
+    contour_start: Point2,
+}
+
+#[cfg(any(feature = "skrifa", feature = "swash", test))]
+impl ContourBuilder {
+    const DEDUP_EPSILON: f32 = 1e-6;
+
+    pub(crate) fn new() -> Self {
+        Self {
+            contours: Vec::new(),
+            current_contour: Contour::new(),
+            current_point: Point2::ZERO,
+            contour_start: Point2::ZERO,
+        }
+    }
+
+    pub(crate) fn move_to(&mut self, x: f32, y: f32) {
+        if !self.current_contour.is_empty() {
+            self.contours
+                .push(std::mem::take(&mut self.current_contour));
+        }
+        self.current_point = Point2::new(x, y);
+        self.contour_start = self.current_point;
+    }
+
+    pub(crate) fn line_to(&mut self, x: f32, y: f32) {
+        let end = Point2::new(x, y);
+        if self.current_point.distance(end) > Self::DEDUP_EPSILON {
+            self.current_contour
+                .add_edge(EdgeSegment::Line(LineSegment::new(self.current_point, end)));
+        }
+        self.current_point = end;
+    }
+
+    pub(crate) fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let control = Point2::new(cx0, cy0);
+        let end = Point2::new(x, y);
+        self.current_contour
+            .add_edge(EdgeSegment::Quadratic(QuadraticSegment::new(
+                self.current_point,
+                control,
+                end,
+            )));
+        self.current_point = end;
+    }
+
+    pub(crate) fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let control1 = Point2::new(cx0, cy0);
+        let control2 = Point2::new(cx1, cy1);
+        let end = Point2::new(x, y);
+        self.current_contour
+            .add_edge(EdgeSegment::Cubic(CubicSegment::new(
+                self.current_point,
+                control1,
+                control2,
+                end,
+            )));
+        self.current_point = end;
+    }
+
+    pub(crate) fn close(&mut self) {
+        if self.current_point.distance(self.contour_start) > Self::DEDUP_EPSILON {
+            self.current_contour
+                .add_edge(EdgeSegment::Line(LineSegment::new(
+                    self.current_point,
+                    self.contour_start,
+                )));
+        }
+        if !self.current_contour.is_empty() {
+            self.contours
+                .push(std::mem::take(&mut self.current_contour));
+        }
+        self.current_point = self.contour_start;
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<Contour> {
+        if !self.current_contour.is_empty() {
+            self.contours.push(self.current_contour);
+        }
+        self.contours
+    }
 }
 
 #[cfg(test)]
@@ -415,5 +541,74 @@ mod tests {
         // The cached winding should now be the opposite
         let reversed_winding = c.cached_winding().expect("winding should be cached");
         assert_ne!(original_winding, reversed_winding);
+    }
+
+    #[test]
+    fn test_edge_and_contour_scale_preserves_color() {
+        let line = EdgeSegment::Line(LineSegment::with_color(
+            Point2::new(2.0, 4.0),
+            Point2::new(6.0, 8.0),
+            EdgeColor::CYAN,
+        ));
+        let scaled_line = line.scale(0.5);
+        assert_eq!(scaled_line.start(), Point2::new(1.0, 2.0));
+        assert_eq!(scaled_line.end(), Point2::new(3.0, 4.0));
+        assert_eq!(scaled_line.color(), EdgeColor::CYAN);
+
+        let quad = EdgeSegment::Quadratic(QuadraticSegment::with_color(
+            Point2::new(0.0, 0.0),
+            Point2::new(4.0, 8.0),
+            Point2::new(8.0, 0.0),
+            EdgeColor::MAGENTA,
+        ));
+        let EdgeSegment::Quadratic(sq) = quad.scale(0.25) else {
+            panic!("expected quadratic");
+        };
+        assert_eq!(sq.p1, Point2::new(1.0, 2.0));
+        assert_eq!(sq.p2, Point2::new(2.0, 0.0));
+        assert_eq!(sq.color, EdgeColor::MAGENTA);
+
+        let cubic = EdgeSegment::Cubic(CubicSegment::with_color(
+            Point2::new(0.0, 0.0),
+            Point2::new(2.0, 4.0),
+            Point2::new(6.0, 8.0),
+            Point2::new(10.0, 0.0),
+            EdgeColor::YELLOW,
+        ));
+        let EdgeSegment::Cubic(sc) = cubic.scale(2.0) else {
+            panic!("expected cubic");
+        };
+        assert_eq!(sc.p1, Point2::new(4.0, 8.0));
+        assert_eq!(sc.p2, Point2::new(12.0, 16.0));
+        assert_eq!(sc.p3, Point2::new(20.0, 0.0));
+        assert_eq!(sc.color, EdgeColor::YELLOW);
+
+        let mut c = make_square_contour();
+        c.winding();
+        c.scale(2.0);
+        assert!(c.cached_winding().is_none());
+        let bounds = c.bounds();
+        assert!((bounds.max.x - 20.0).abs() < 1e-6);
+        assert!((bounds.max.y - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_contour_builder_dedup_close_and_multi_contour() {
+        let mut b = ContourBuilder::new();
+        b.move_to(0.0, 0.0);
+        b.line_to(1e-7, 0.0); // deduplicated
+        b.line_to(10.0, 0.0);
+        b.quad_to(10.0, 5.0, 10.0, 10.0);
+        b.curve_to(6.0, 10.0, 3.0, 10.0, 0.0, 10.0);
+        b.close(); // adds closing line back to (0, 0)
+
+        // Second contour left unclosed before finish()
+        b.move_to(2.0, 2.0);
+        b.line_to(4.0, 2.0);
+        let contours = b.finish();
+
+        assert_eq!(contours.len(), 2);
+        assert_eq!(contours[0].len(), 4);
+        assert_eq!(contours[1].len(), 1);
     }
 }

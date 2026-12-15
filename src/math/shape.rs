@@ -70,6 +70,14 @@ impl Shape {
         bounds
     }
 
+    /// Scale all contours in this shape uniformly about the origin by `scale`,
+    /// preserving edge colors.
+    pub fn scale(&mut self, scale: f32) {
+        for contour in &mut self.contours {
+            contour.scale(scale);
+        }
+    }
+
     /// Normalize the winding directions of all contours.
     ///
     /// This ensures the outermost contour is clockwise and holes are
@@ -537,6 +545,17 @@ mod tests {
     fn test_edge_count() {
         let shape = make_donut_shape();
         assert_eq!(shape.edge_count(), 8); // 4 edges in each of 2 contours
+    }
+
+    #[test]
+    fn test_shape_scale() {
+        let mut shape = make_donut_shape();
+        shape.scale(0.1);
+        let bounds = shape.bounds();
+        assert!((bounds.min.x - 0.0).abs() < 1e-6);
+        assert!((bounds.min.y - 0.0).abs() < 1e-6);
+        assert!((bounds.max.x - 2.0).abs() < 1e-6);
+        assert!((bounds.max.y - 2.0).abs() < 1e-6);
     }
 
     /// Create a shape with two overlapping clockwise contours.

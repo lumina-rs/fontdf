@@ -3,6 +3,22 @@
 //! This module provides types for representing font-level metrics and kerning
 //! information, independent of the font parsing backend used.
 
+/// Round an `f32` font-unit measurement into an `i16`, clamping to `i16` bounds.
+#[cfg(any(feature = "skrifa", feature = "swash", test))]
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) fn to_i16_font_units(value: f32) -> i16 {
+    value
+        .round()
+        .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+}
+
+/// Round a non-negative `f32` font-unit measurement into a `u16`, clamping to `u16` bounds.
+#[cfg(any(feature = "skrifa", feature = "swash", test))]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn to_u16_font_units(value: f32) -> u16 {
+    value.round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
 /// Metrics for a horizontal line (underline, strikeout).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -272,6 +288,19 @@ mod tests {
         };
         assert_eq!(underline.position, -100);
         assert_eq!(underline.thickness, 50);
+    }
+
+    #[test]
+    fn test_font_unit_clamping() {
+        assert_eq!(to_i16_font_units(123.6), 124);
+        assert_eq!(to_i16_font_units(-123.6), -124);
+        assert_eq!(to_i16_font_units(1e9), i16::MAX);
+        assert_eq!(to_i16_font_units(-1e9), i16::MIN);
+
+        assert_eq!(to_u16_font_units(500.4), 500);
+        assert_eq!(to_u16_font_units(500.6), 501);
+        assert_eq!(to_u16_font_units(-50.0), 0);
+        assert_eq!(to_u16_font_units(1e9), u16::MAX);
     }
 
     #[cfg(feature = "serde")]

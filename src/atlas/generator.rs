@@ -38,7 +38,6 @@ use std::path::Path;
 use crate::core::{Bitmap, DistanceFieldFormat, MsdfGenerator, PlaneBounds};
 use crate::error::{Error, Result};
 use crate::font::FontSource;
-use crate::math::Point2;
 use crate::packing::{MultiPagePacker, PackedRect, Packing};
 
 use super::types::{
@@ -470,12 +469,7 @@ impl FontAtlasGenerator {
         };
 
         // Scale shape from font units to em units
-        let scale = 1.0 / units_per_em;
-        for contour in &mut shape.contours {
-            for edge in &mut contour.edges {
-                *edge = scale_edge(edge, scale);
-            }
-        }
+        shape.scale(1.0 / units_per_em);
 
         let bounds = bounds_em?;
         let result =
@@ -687,33 +681,6 @@ fn copy_bitmap_to_atlas(atlas: &mut Bitmap, glyph: &Bitmap, x: u32, y: u32) {
                 atlas.set_channel(x + gx, y + gy, c, value);
             }
         }
-    }
-}
-
-/// Scale an edge by a factor.
-fn scale_edge(edge: &crate::math::EdgeSegment, scale: f32) -> crate::math::EdgeSegment {
-    use crate::math::EdgeSegment;
-    use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
-
-    match edge {
-        EdgeSegment::Line(l) => EdgeSegment::Line(LineSegment::with_color(
-            Point2::new(l.p0.x * scale, l.p0.y * scale),
-            Point2::new(l.p1.x * scale, l.p1.y * scale),
-            l.color,
-        )),
-        EdgeSegment::Quadratic(q) => EdgeSegment::Quadratic(QuadraticSegment::with_color(
-            Point2::new(q.p0.x * scale, q.p0.y * scale),
-            Point2::new(q.p1.x * scale, q.p1.y * scale),
-            Point2::new(q.p2.x * scale, q.p2.y * scale),
-            q.color,
-        )),
-        EdgeSegment::Cubic(c) => EdgeSegment::Cubic(CubicSegment::with_color(
-            Point2::new(c.p0.x * scale, c.p0.y * scale),
-            Point2::new(c.p1.x * scale, c.p1.y * scale),
-            Point2::new(c.p2.x * scale, c.p2.y * scale),
-            Point2::new(c.p3.x * scale, c.p3.y * scale),
-            c.color,
-        )),
     }
 }
 

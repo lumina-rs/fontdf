@@ -31,7 +31,7 @@
 //! rendering at any font size.
 
 use super::bitmap::Bitmap;
-use super::config::{DistanceFieldFormat, MsdfConfig};
+use super::config::{DEFAULT_ANGLE_THRESHOLD, DistanceFieldFormat, MsdfConfig};
 use super::contour_flattening::coordinate_cross_contour_colors;
 use super::edge_coloring::color_edges_with_forced;
 use super::error_correction::{
@@ -190,14 +190,27 @@ impl Default for PlaneBounds {
 struct GlyphTransform {
     /// SDF range in pixels (distance field extent).
     range: f32,
-    /// Scale factor from em units to pixels.
+    /// Scale factor from shape units to pixels.
     scale: f32,
-    /// Inverse scale (1/scale) for pixel to em conversion.
+    /// Inverse scale (1/scale) for pixel to shape conversion.
     inv_scale: f32,
     /// X translation: where shape x=0 maps in bitmap pixels.
     translate_x: f32,
     /// Y translation: where shape y=0 maps in bitmap pixels.
     translate_y: f32,
+}
+
+impl GlyphTransform {
+    #[inline]
+    fn new(range: f32, scale: f32, translate_x: f32, translate_y: f32) -> Self {
+        Self {
+            range,
+            scale,
+            inv_scale: 1.0 / scale,
+            translate_x,
+            translate_y,
+        }
+    }
 }
 
 /// Result of generating a glyph with tight bounds.
@@ -286,55 +299,22 @@ impl MsdfGenerator {
         config: &MsdfConfig,
         mut bitmap: Bitmap,
     ) -> GeneratedBitmap {
-        // Step 0: Pre-compute and cache winding for all contours
-        // This is needed for correct signed distance calculation
-        for contour in &mut shape.contours {
-            contour.winding(); // Computes and caches
-        }
-
-        // Resolve self-intersections to prevent artifacts
-        let forced_corners = planarizer::resolve_intersections(shape);
-
-        // Step 1: Apply edge coloring if needed
-        if config.format != DistanceFieldFormat::Sdf {
-            color_edges_with_forced(shape, config.angle_threshold, &forced_corners);
-
-            // Step 1b: Coordinate colors at cross-contour intersections
-            // This handles overlapping same-winding contours (component composition)
-            coordinate_cross_contour_colors(shape, &forced_corners);
-        }
-
-        // Step 2: Compute transform
-        let bounds = shape.bounds();
-        let (scale, translate_x, translate_y) = config.compute_transform(bounds);
-        let transform = GlyphTransform {
-            range: config.range,
-            scale,
-            inv_scale: 1.0 / scale,
-            translate_x,
-            translate_y,
-        };
-
-        // Step 3: Generate distance field
-        match config.format {
-            DistanceFieldFormat::Sdf => {
-                self.generate_sdf(shape, &mut bitmap, config, scale, translate_x, translate_y);
-            }
-            DistanceFieldFormat::Msdf => {
-                self.generate_msdf(shape, &mut bitmap, config, scale, translate_x, translate_y);
-                correct_field_errors(&mut bitmap, shape, &transform, &config.error_correction);
-            }
-            DistanceFieldFormat::Mtsdf => {
-                self.generate_mtsdf(shape, &mut bitmap, config, scale, translate_x, translate_y);
-                correct_field_errors(&mut bitmap, shape, &transform, &config.error_correction);
-            }
-        }
+        let transform = self.prepare_and_rasterize(
+            shape,
+            &mut bitmap,
+            config.angle_threshold,
+            &config.error_correction,
+            |prepared| {
+                let (scale, translate_x, translate_y) = config.compute_transform(prepared.bounds());
+                GlyphTransform::new(config.range, scale, translate_x, translate_y)
+            },
+        );
 
         GeneratedBitmap {
             bitmap,
-            scale,
-            translate_x,
-            translate_y,
+            scale: transform.scale,
+            translate_x: transform.translate_x,
+            translate_y: transform.translate_y,
         }
     }
 
@@ -438,61 +418,21 @@ impl MsdfGenerator {
             (padded_bounds.min.y + height as f32) / em_size,
         );
 
-        // Step 0: Pre-compute and cache winding for all contours
-        for contour in &mut shape.contours {
-            contour.winding();
-        }
-
-        // Resolve self-intersections to prevent artifacts
-        let forced_corners = planarizer::resolve_intersections(shape);
-
-        // Step 1: Apply edge coloring if needed
-        if format != DistanceFieldFormat::Sdf {
-            color_edges_with_forced(shape, std::f32::consts::PI * 3.0 / 180.0, &forced_corners); // 3 degrees
-
-            // Step 1b: Coordinate colors at cross-contour intersections
-            // This handles overlapping same-winding contours (component composition)
-            coordinate_cross_contour_colors(shape, &forced_corners);
-        }
-
-        // Step 2: Create output bitmap
-        let mut bitmap = Bitmap::new(width, height, format);
-
-        // Step 3: Generate distance field
-        // The transform maps bitmap pixels to shape coordinates (em units * em_size = pixels)
-        // We position so that shape origin (0,0) corresponds to a specific bitmap location
-        //
-        // translate_x: where x=0 in shape coordinates maps to in bitmap pixels
-        // translate_y: where y=0 in shape coordinates maps to in bitmap pixels
+        // Create output bitmap and compute the pixel-to-em transform.
         //
         // Since padded_bounds.min represents the left/bottom of the bitmap in pixel coords,
-        // shape x=0 maps to bitmap x = -padded_bounds.min.x = range - glyph_bounds.min.x * em_size
-        let translate_x = -padded_bounds.min.x;
-        let translate_y = -padded_bounds.min.y;
+        // shape x=0 maps to bitmap x = -padded_bounds.min.x = range - glyph_bounds.min.x * em_size.
+        let mut bitmap = Bitmap::new(width, height, format);
+        let transform =
+            GlyphTransform::new(range, em_size, -padded_bounds.min.x, -padded_bounds.min.y);
 
-        // Scale is 1.0 because shape is already in pixel units (em_size applied to bounds)
-        // But the actual shape is still in em units, so we need em_size as scale
-        let transform = GlyphTransform {
-            range,
-            scale: em_size,
-            inv_scale: 1.0 / em_size,
-            translate_x,
-            translate_y,
-        };
-
-        match format {
-            DistanceFieldFormat::Sdf => {
-                self.generate_glyph_sdf(shape, &mut bitmap, &transform);
-            }
-            DistanceFieldFormat::Msdf => {
-                self.generate_glyph_msdf(shape, &mut bitmap, &transform);
-                correct_field_errors(&mut bitmap, shape, &transform, &self.error_correction);
-            }
-            DistanceFieldFormat::Mtsdf => {
-                self.generate_glyph_mtsdf(shape, &mut bitmap, &transform);
-                correct_field_errors(&mut bitmap, shape, &transform, &self.error_correction);
-            }
-        }
+        self.prepare_and_rasterize(
+            shape,
+            &mut bitmap,
+            DEFAULT_ANGLE_THRESHOLD,
+            &self.error_correction,
+            |_| transform,
+        );
 
         GeneratedGlyph {
             bitmap,
@@ -500,233 +440,129 @@ impl MsdfGenerator {
         }
     }
 
-    /// Generate SDF for a variable-size glyph bitmap.
-    fn generate_glyph_sdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
+    /// Prepare `shape` (cache contour windings, resolve self-intersections, and
+    /// assign edge colors for multi-channel formats), compute its transform, and
+    /// rasterize the distance field into `bitmap`.
+    fn prepare_and_rasterize(
+        &self,
+        shape: &mut Shape,
+        bitmap: &mut Bitmap,
+        angle_threshold: f32,
+        error_correction: &ErrorCorrectionConfig,
+        make_transform: impl FnOnce(&Shape) -> GlyphTransform,
+    ) -> GlyphTransform {
+        // Step 0: Pre-compute and cache winding for all contours.
+        // This is needed for correct signed distance calculation.
+        for contour in &mut shape.contours {
+            contour.winding();
+        }
+
+        // Resolve self-intersections to prevent artifacts.
+        let forced_corners = planarizer::resolve_intersections(shape);
+
+        // Step 1: Apply edge coloring for multi-channel formats.
+        if bitmap.format() != DistanceFieldFormat::Sdf {
+            color_edges_with_forced(shape, angle_threshold, &forced_corners);
+
+            // Step 1b: Coordinate colors at cross-contour intersections.
+            // This handles overlapping same-winding contours (component composition).
+            coordinate_cross_contour_colors(shape, &forced_corners);
+        }
+
+        // Step 2: Compute transform (after planarization so bounds reflect the
+        // final outline) and rasterize into `bitmap`.
+        let transform = make_transform(shape);
+        self.rasterize_shape(shape, bitmap, &transform, error_correction);
+        transform
+    }
+
+    /// Rasterize a prepared `shape` into `bitmap` using `transform`, applying
+    /// error correction for multi-channel formats.
+    fn rasterize_shape(
+        &self,
+        shape: &Shape,
+        bitmap: &mut Bitmap,
+        transform: &GlyphTransform,
+        error_correction: &ErrorCorrectionConfig,
+    ) {
+        let format = bitmap.format();
         let height = bitmap.height();
         let width = bitmap.width();
         let index = shape.index();
 
         for y in 0..height {
-            for x in 0..width {
-                // Convert bitmap pixel to shape coordinates
-                // Y is flipped for image coordinate system
-                let px = (x as f32 + 0.5 - transform.translate_x) * transform.inv_scale;
-                let flipped_y = height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
-                let point = Point2::new(px, py);
+            // Convert bitmap pixel (x, y) to shape/font coordinates (px, py).
+            //
+            // The Y-axis is flipped here: bitmap row 0 corresponds to the TOP of the
+            // glyph (highest Y in font coordinates), and bitmap row (height-1)
+            // corresponds to the BOTTOM (lowest Y in font coordinates).
+            //
+            // Without this flip, the output would appear upside-down when saved to
+            // standard image formats like PNG, which expect row 0 at the top.
+            //
+            // The +0.5 offset samples at pixel centers rather than corners.
+            let flipped_y = height - 1 - y;
+            let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
 
-                // Compute minimum unsigned distance to any edge
-                let min_abs_dist = min_abs_distance(shape, &index, point);
-
-                // Determine sign using point-in-polygon test
-                let inside = shape.contains_point_indexed(point, &index);
-                let sign = if inside { 1.0 } else { -1.0 };
-
-                // Scale distance to pixel units and encode
-                let pixel_dist = sign * min_abs_dist * transform.scale;
-                let encoded = Bitmap::encode_distance(pixel_dist, transform.range);
-                bitmap.set_channel(x, y, 0, encoded);
-            }
-        }
-    }
-
-    /// Generate MSDF for a variable-size glyph bitmap.
-    fn generate_glyph_msdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
-        let height = bitmap.height();
-        let width = bitmap.width();
-        let index = shape.index();
-
-        for y in 0..height {
             for x in 0..width {
                 let px = (x as f32 + 0.5 - transform.translate_x) * transform.inv_scale;
-                let flipped_y = height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
                 let point = Point2::new(px, py);
 
+                // Determine sign using point-in-polygon test (handles holes and
+                // overlapping components via the non-zero winding fill rule).
+                // Standard MSDF convention: positive = inside, negative = outside.
                 let inside = shape.contains_point_indexed(point, &index);
                 let sign = if inside { 1.0 } else { -1.0 };
-                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
 
-                let r_encoded = Bitmap::encode_distance(r * transform.scale, transform.range);
-                let g_encoded = Bitmap::encode_distance(g * transform.scale, transform.range);
-                let b_encoded = Bitmap::encode_distance(b * transform.scale, transform.range);
-
-                bitmap.set_channel(x, y, 0, r_encoded);
-                bitmap.set_channel(x, y, 1, g_encoded);
-                bitmap.set_channel(x, y, 2, b_encoded);
+                match format {
+                    DistanceFieldFormat::Sdf => {
+                        let min_abs_dist = min_abs_distance(shape, &index, point);
+                        let encoded = Bitmap::encode_distance(
+                            sign * min_abs_dist * transform.scale,
+                            transform.range,
+                        );
+                        bitmap.set_channel(x, y, 0, encoded);
+                    }
+                    DistanceFieldFormat::Msdf | DistanceFieldFormat::Mtsdf => {
+                        let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
+                        bitmap.set_channel(
+                            x,
+                            y,
+                            0,
+                            Bitmap::encode_distance(r * transform.scale, transform.range),
+                        );
+                        bitmap.set_channel(
+                            x,
+                            y,
+                            1,
+                            Bitmap::encode_distance(g * transform.scale, transform.range),
+                        );
+                        bitmap.set_channel(
+                            x,
+                            y,
+                            2,
+                            Bitmap::encode_distance(b * transform.scale, transform.range),
+                        );
+                        if format == DistanceFieldFormat::Mtsdf {
+                            let min_abs_dist = min_abs_distance(shape, &index, point);
+                            let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
+                            bitmap.set_channel(
+                                x,
+                                y,
+                                3,
+                                Bitmap::encode_distance(
+                                    true_sdf * transform.scale,
+                                    transform.range,
+                                ),
+                            );
+                        }
+                    }
+                }
             }
         }
-    }
 
-    /// Generate MTSDF for a variable-size glyph bitmap.
-    fn generate_glyph_mtsdf(&self, shape: &Shape, bitmap: &mut Bitmap, transform: &GlyphTransform) {
-        let height = bitmap.height();
-        let width = bitmap.width();
-        let index = shape.index();
-
-        for y in 0..height {
-            for x in 0..width {
-                let px = (x as f32 + 0.5 - transform.translate_x) * transform.inv_scale;
-                let flipped_y = height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - transform.translate_y) * transform.inv_scale;
-                let point = Point2::new(px, py);
-
-                // One point-in-polygon test serves both the channel distances and the
-                // true SDF; the sign is a property of the pixel, not of the channel.
-                let inside = shape.contains_point_indexed(point, &index);
-                let sign = if inside { 1.0 } else { -1.0 };
-
-                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
-
-                // Compute true SDF for alpha channel
-                let min_abs_dist = min_abs_distance(shape, &index, point);
-                let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
-
-                let r_encoded = Bitmap::encode_distance(r * transform.scale, transform.range);
-                let g_encoded = Bitmap::encode_distance(g * transform.scale, transform.range);
-                let b_encoded = Bitmap::encode_distance(b * transform.scale, transform.range);
-                let a_encoded =
-                    Bitmap::encode_distance(true_sdf * transform.scale, transform.range);
-
-                bitmap.set_channel(x, y, 0, r_encoded);
-                bitmap.set_channel(x, y, 1, g_encoded);
-                bitmap.set_channel(x, y, 2, b_encoded);
-                bitmap.set_channel(x, y, 3, a_encoded);
-            }
-        }
-    }
-
-    /// Generate a simple SDF (single channel).
-    fn generate_sdf(
-        &self,
-        shape: &Shape,
-        bitmap: &mut Bitmap,
-        config: &MsdfConfig,
-        scale: f32,
-        translate_x: f32,
-        translate_y: f32,
-    ) {
-        let inv_scale = 1.0 / scale;
-        let index = shape.index();
-
-        for y in 0..config.height {
-            for x in 0..config.width {
-                // Convert bitmap pixel (x, y) to shape/font coordinates (px, py).
-                //
-                // The Y-axis is flipped here: bitmap row 0 corresponds to the TOP of the
-                // glyph (highest Y in font coordinates), and bitmap row (height-1)
-                // corresponds to the BOTTOM (lowest Y in font coordinates).
-                //
-                // Without this flip, the output would appear upside-down when saved to
-                // standard image formats like PNG, which expect row 0 at the top.
-                //
-                // The +0.5 offset samples at pixel centers rather than corners.
-                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
-                let flipped_y = config.height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
-                let point = Point2::new(px, py);
-
-                // Compute minimum unsigned distance to any edge
-                let min_abs_dist = min_abs_distance(shape, &index, point);
-
-                // Determine sign using point-in-polygon test (handles holes correctly)
-                // Standard MSDF convention: positive = inside, negative = outside
-                let inside = shape.contains_point_indexed(point, &index);
-                let sign = if inside { 1.0 } else { -1.0 };
-
-                // Scale distance to pixel units and encode
-                let pixel_dist = sign * min_abs_dist * scale;
-                let encoded = Bitmap::encode_distance(pixel_dist, config.range);
-                bitmap.set_channel(x, y, 0, encoded);
-            }
-        }
-    }
-
-    /// Generate an MSDF (multi-channel).
-    fn generate_msdf(
-        &self,
-        shape: &Shape,
-        bitmap: &mut Bitmap,
-        config: &MsdfConfig,
-        scale: f32,
-        translate_x: f32,
-        translate_y: f32,
-    ) {
-        let inv_scale = 1.0 / scale;
-        let index = shape.index();
-
-        for y in 0..config.height {
-            for x in 0..config.width {
-                // Convert bitmap pixel to shape coordinates (see generate_sdf for detailed explanation)
-                // Y is flipped to convert from image coordinates (Y-down) to font coordinates (Y-up)
-                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
-                let flipped_y = config.height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
-                let point = Point2::new(px, py);
-
-                // Compute signed distance for each color channel
-                let inside = shape.contains_point_indexed(point, &index);
-                let sign = if inside { 1.0 } else { -1.0 };
-                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
-
-                // Scale to pixel units and encode
-                let r_encoded = Bitmap::encode_distance(r * scale, config.range);
-                let g_encoded = Bitmap::encode_distance(g * scale, config.range);
-                let b_encoded = Bitmap::encode_distance(b * scale, config.range);
-
-                bitmap.set_channel(x, y, 0, r_encoded);
-                bitmap.set_channel(x, y, 1, g_encoded);
-                bitmap.set_channel(x, y, 2, b_encoded);
-            }
-        }
-    }
-
-    /// Generate an MTSDF (multi-channel + true SDF).
-    fn generate_mtsdf(
-        &self,
-        shape: &Shape,
-        bitmap: &mut Bitmap,
-        config: &MsdfConfig,
-        scale: f32,
-        translate_x: f32,
-        translate_y: f32,
-    ) {
-        let inv_scale = 1.0 / scale;
-        let index = shape.index();
-
-        for y in 0..config.height {
-            for x in 0..config.width {
-                // Convert bitmap pixel to shape coordinates (see generate_sdf for detailed explanation)
-                // Y is flipped to convert from image coordinates (Y-down) to font coordinates (Y-up)
-                let px = (x as f32 + 0.5 - translate_x) * inv_scale;
-                let flipped_y = config.height - 1 - y;
-                let py = (flipped_y as f32 + 0.5 - translate_y) * inv_scale;
-                let point = Point2::new(px, py);
-
-                // One point-in-polygon test serves both the channel distances and the
-                // true SDF; the sign is a property of the pixel, not of the channel.
-                let inside = shape.contains_point_indexed(point, &index);
-                let sign = if inside { 1.0 } else { -1.0 };
-
-                // Compute signed distance for each color channel
-                let (r, g, b) = self.compute_channel_distances(shape, &index, point, sign);
-
-                // Compute true SDF (minimum unsigned distance, then apply sign from contains_point)
-                // This correctly handles shapes with holes using the non-zero winding fill rule
-                let min_abs_dist = min_abs_distance(shape, &index, point);
-                let true_sdf = if inside { min_abs_dist } else { -min_abs_dist };
-
-                // Scale to pixel units and encode
-                let r_encoded = Bitmap::encode_distance(r * scale, config.range);
-                let g_encoded = Bitmap::encode_distance(g * scale, config.range);
-                let b_encoded = Bitmap::encode_distance(b * scale, config.range);
-                let a_encoded = Bitmap::encode_distance(true_sdf * scale, config.range);
-
-                bitmap.set_channel(x, y, 0, r_encoded);
-                bitmap.set_channel(x, y, 1, g_encoded);
-                bitmap.set_channel(x, y, 2, b_encoded);
-                bitmap.set_channel(x, y, 3, a_encoded);
-            }
+        if format != DistanceFieldFormat::Sdf {
+            correct_field_errors(bitmap, shape, &index, transform, error_correction);
         }
     }
 
@@ -861,16 +697,16 @@ impl MsdfGenerator {
 fn correct_field_errors(
     bitmap: &mut Bitmap,
     shape: &Shape,
+    index: &ShapeIndex,
     transform: &GlyphTransform,
     config: &ErrorCorrectionConfig,
 ) {
     if config.mode == ErrorCorrectionMode::Disabled {
         return;
     }
-    let index = shape.index();
     let probe = OutlineProbe {
         shape,
-        index: &index,
+        index,
         scale: transform.scale,
         translate_x: transform.translate_x,
         translate_y: transform.translate_y,
@@ -1536,5 +1372,42 @@ mod tests {
 
         assert!((result1.plane_bounds.width() - (0.5 + 2.0 * range1_em)).abs() < 1e-5);
         assert!((result2.plane_bounds.width() - (0.5 + 2.0 * range2_em)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn generate_and_generate_glyph_agree_byte_for_byte() {
+        let generator = MsdfGenerator::new();
+        let em_size = 48.0;
+        let range = 4.0;
+        let mut base = make_curvy_ringed_shape();
+        // Scale down to em-like units so the resulting bitmap is compact.
+        base.scale(1.0 / 32.0);
+        let bounds = base.bounds();
+
+        for format in [
+            DistanceFieldFormat::Sdf,
+            DistanceFieldFormat::Msdf,
+            DistanceFieldFormat::Mtsdf,
+        ] {
+            let mut s1 = base.clone();
+            let glyph = generator.generate_glyph(&mut s1, bounds, em_size, range, format);
+
+            let padded_min_x = bounds.min.x * em_size - range;
+            let padded_min_y = bounds.min.y * em_size - range;
+            let config = MsdfConfig::new(glyph.bitmap.width(), glyph.bitmap.height())
+                .with_range(range)
+                .with_format(format)
+                .with_scale(em_size)
+                .with_translate(-padded_min_x, -padded_min_y);
+
+            let mut s2 = base.clone();
+            let direct = generator.generate(&mut s2, &config);
+
+            assert_eq!(
+                glyph.bitmap.data(),
+                direct.bitmap.data(),
+                "generate and generate_glyph diverged for {format:?}"
+            );
+        }
     }
 }

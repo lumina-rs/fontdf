@@ -38,23 +38,8 @@ use skrifa::raw::tables::kern::SubtableKind;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::font::FontSource;
-use crate::math::segment::{CubicSegment, LineSegment, QuadraticSegment};
-use crate::math::{Contour, EdgeSegment, Point2, Rect, Shape};
-use crate::metrics::{FontMetrics, KerningPair, LineMetrics};
-
-/// Round an f32 font-unit measurement into an `i16`, clamping to `i16` bounds.
-#[allow(clippy::cast_possible_truncation)]
-fn to_i16_font_units(value: f32) -> i16 {
-    value
-        .round()
-        .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
-}
-
-/// Round a non-negative f32 font-unit measurement into a `u16`, clamping to `u16` bounds.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn to_u16_font_units(value: f32) -> u16 {
-    value.round().clamp(0.0, f32::from(u16::MAX)) as u16
-}
+use crate::math::{Contour, ContourBuilder, Point2, Rect, Shape};
+use crate::metrics::{FontMetrics, KerningPair, LineMetrics, to_i16_font_units, to_u16_font_units};
 
 /// A shape extracted from a `skrifa` font glyph.
 ///
@@ -145,16 +130,8 @@ impl SkrifaShape {
         } else {
             size / self.units_per_em as f32
         };
-        let mut shape = Shape::new();
-
-        for contour in self.contours {
-            let mut scaled_contour = Contour::new();
-            for edge in contour.edges {
-                scaled_contour.add_edge(scale_edge(&edge, scale));
-            }
-            shape.add_contour(scaled_contour);
-        }
-
+        let mut shape = self.into_shape();
+        shape.scale(scale);
         shape
     }
 
@@ -170,114 +147,25 @@ impl From<SkrifaShape> for Shape {
     }
 }
 
-/// Scale an edge by a factor.
-fn scale_edge(edge: &EdgeSegment, scale: f32) -> EdgeSegment {
-    match edge {
-        EdgeSegment::Line(l) => EdgeSegment::Line(LineSegment::with_color(
-            Point2::new(l.p0.x * scale, l.p0.y * scale),
-            Point2::new(l.p1.x * scale, l.p1.y * scale),
-            l.color,
-        )),
-        EdgeSegment::Quadratic(q) => EdgeSegment::Quadratic(QuadraticSegment::with_color(
-            Point2::new(q.p0.x * scale, q.p0.y * scale),
-            Point2::new(q.p1.x * scale, q.p1.y * scale),
-            Point2::new(q.p2.x * scale, q.p2.y * scale),
-            q.color,
-        )),
-        EdgeSegment::Cubic(c) => EdgeSegment::Cubic(CubicSegment::with_color(
-            Point2::new(c.p0.x * scale, c.p0.y * scale),
-            Point2::new(c.p1.x * scale, c.p1.y * scale),
-            Point2::new(c.p2.x * scale, c.p2.y * scale),
-            Point2::new(c.p3.x * scale, c.p3.y * scale),
-            c.color,
-        )),
-    }
-}
-
-/// Pen implementing `skrifa`'s [`OutlinePen`] trait.
-struct ContourBuilder {
-    contours: Vec<Contour>,
-    current_contour: Contour,
-    current_point: Point2,
-    contour_start: Point2,
-}
-
-impl ContourBuilder {
-    fn new() -> Self {
-        Self {
-            contours: Vec::new(),
-            current_contour: Contour::new(),
-            current_point: Point2::ZERO,
-            contour_start: Point2::ZERO,
-        }
-    }
-
-    fn finish(mut self) -> Vec<Contour> {
-        if !self.current_contour.is_empty() {
-            self.contours.push(self.current_contour);
-        }
-        self.contours
-    }
-}
-
 impl OutlinePen for ContourBuilder {
     fn move_to(&mut self, x: f32, y: f32) {
-        if !self.current_contour.is_empty() {
-            self.contours
-                .push(std::mem::take(&mut self.current_contour));
-        }
-        self.current_point = Point2::new(x, y);
-        self.contour_start = self.current_point;
+        ContourBuilder::move_to(self, x, y);
     }
 
     fn line_to(&mut self, x: f32, y: f32) {
-        let end = Point2::new(x, y);
-        if self.current_point.distance(end) > 1e-6 {
-            self.current_contour
-                .add_edge(EdgeSegment::Line(LineSegment::new(self.current_point, end)));
-        }
-        self.current_point = end;
+        ContourBuilder::line_to(self, x, y);
     }
 
     fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        let control = Point2::new(cx0, cy0);
-        let end = Point2::new(x, y);
-        self.current_contour
-            .add_edge(EdgeSegment::Quadratic(QuadraticSegment::new(
-                self.current_point,
-                control,
-                end,
-            )));
-        self.current_point = end;
+        ContourBuilder::quad_to(self, cx0, cy0, x, y);
     }
 
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        let control1 = Point2::new(cx0, cy0);
-        let control2 = Point2::new(cx1, cy1);
-        let end = Point2::new(x, y);
-        self.current_contour
-            .add_edge(EdgeSegment::Cubic(CubicSegment::new(
-                self.current_point,
-                control1,
-                control2,
-                end,
-            )));
-        self.current_point = end;
+        ContourBuilder::curve_to(self, cx0, cy0, cx1, cy1, x, y);
     }
 
     fn close(&mut self) {
-        if self.current_point.distance(self.contour_start) > 1e-6 {
-            self.current_contour
-                .add_edge(EdgeSegment::Line(LineSegment::new(
-                    self.current_point,
-                    self.contour_start,
-                )));
-        }
-        if !self.current_contour.is_empty() {
-            self.contours
-                .push(std::mem::take(&mut self.current_contour));
-        }
-        self.current_point = self.contour_start;
+        ContourBuilder::close(self);
     }
 }
 
