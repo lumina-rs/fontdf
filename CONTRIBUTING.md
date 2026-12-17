@@ -120,8 +120,10 @@ strips them — an example that stops compiling is invisible otherwise. Examples
 `required-features` rather than wrapping their body in a `#[cfg]`, which would only
 produce dead-code warnings about correct code.
 
-Changes touching the generator's arithmetic should also survive `cargo miri test --lib
---all-features`, which CI runs.
+Changes touching the generator's arithmetic should also survive
+`cargo miri test --lib --no-default-features --features atlas,skrifa,swash,image,serde,json`,
+which CI runs (omitting `rayon`, whose `crossbeam-epoch` dependency trips Miri's
+Stacked Borrows and leak checks).
 
 ## Reporting Vulnerabilities
 

@@ -148,6 +148,14 @@ jobs:
   # suite is intractable under it (30+ CPU-minutes without completing).
   # The unit tests with a reduced proptest budget keep the UB-detection
   # value at CI-viable cost (~3.5 minutes measured).
+  #
+  # Every library feature is enabled except `rayon`: rayon pulls in
+  # `crossbeam-epoch` (0.9.21), whose intrusive list container-of cast in
+  # `Local::element_of` fails Miri's Stacked Borrows, whose tagged pointers
+  # trigger int-to-ptr provenance warnings, and whose global thread pool fails
+  # Miri's leak detector at exit. Leaving `rayon` out keeps full Stacked
+  # Borrows and leak checking active across every library unit test while
+  # executing the exact same `fontdf` code sequentially (`unsafe_code = "forbid"`).
   miri:
     runs-on: ubuntu-latest
     steps:
@@ -158,6 +166,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo miri test --lib --all-features
+      - run: cargo miri test --lib --no-default-features --features atlas,skrifa,swash,image,serde,json
         env:
           PROPTEST_CASES: "8"
