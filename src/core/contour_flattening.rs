@@ -216,22 +216,21 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
     }
 
     // If no contour has multiple edges, just pick the first
-    if best_contour.is_none() {
-        if let Some(corner) = group.first() {
-            best_contour = Some(corner.contour_idx);
-            best_edge_idx = Some(corner.edge_idx);
-        }
+    if best_contour.is_none()
+        && let Some(corner) = group.first()
+    {
+        best_contour = Some(corner.contour_idx);
+        best_edge_idx = Some(corner.edge_idx);
     }
 
     // Apply the color adjustment
-    if let (Some(c_idx), Some(e_idx)) = (best_contour, best_edge_idx) {
-        if let Some(edge) = shape
+    if let (Some(c_idx), Some(e_idx)) = (best_contour, best_edge_idx)
+        && let Some(edge) = shape
             .contours
             .get_mut(c_idx)
             .and_then(|contour| contour.edges.get_mut(e_idx))
-        {
-            edge.set_color(missing_color);
-        }
+    {
+        edge.set_color(missing_color);
     }
 }
 
@@ -277,10 +276,10 @@ pub fn find_connected_contour_groups(shape: &mut Shape) -> Vec<Vec<usize>> {
     fn union(parent: &mut [usize], i: usize, j: usize) {
         let pi = find(parent, i);
         let pj = find(parent, j);
-        if pi != pj {
-            if let Some(slot) = parent.get_mut(pi) {
-                *slot = pj;
-            }
+        if pi != pj
+            && let Some(slot) = parent.get_mut(pi)
+        {
+            *slot = pj;
         }
     }
 

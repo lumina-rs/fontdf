@@ -79,10 +79,10 @@ impl<'a> TextLayout<'a> {
             };
 
             // Apply kerning
-            if let Some(prev) = prev_glyph {
-                if let Some(kern) = self.find_kerning(prev, glyph.glyph_id) {
-                    pen_x += kern * font_size;
-                }
+            if let Some(prev) = prev_glyph
+                && let Some(kern) = self.find_kerning(prev, glyph.glyph_id)
+            {
+                pen_x += kern * font_size;
             }
 
             // Calculate screen position from plane_bounds

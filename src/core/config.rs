@@ -178,10 +178,10 @@ impl MsdfConfig {
                 "2 * range must be smaller than width and height when auto-fitting",
             ));
         }
-        if let Some((tx, ty)) = self.translate {
-            if !tx.is_finite() || !ty.is_finite() {
-                return Err(Error::invalid_config("translate", "must be finite"));
-            }
+        if let Some((tx, ty)) = self.translate
+            && (!tx.is_finite() || !ty.is_finite())
+        {
+            return Err(Error::invalid_config("translate", "must be finite"));
         }
         if !self.angle_threshold.is_finite() {
             return Err(Error::invalid_config("angle_threshold", "must be finite"));

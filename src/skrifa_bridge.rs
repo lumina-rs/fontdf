@@ -176,10 +176,10 @@ pub fn extract_ascii_shapes(font: &FontRef) -> Vec<(char, GlyphId, SkrifaShape)>
     let mut shapes = Vec::new();
 
     for c in ' '..='~' {
-        if let Some(glyph_id) = charmap.map(c) {
-            if let Some(shape) = SkrifaShape::from_glyph(font, glyph_id) {
-                shapes.push((c, glyph_id, shape));
-            }
+        if let Some(glyph_id) = charmap.map(c)
+            && let Some(shape) = SkrifaShape::from_glyph(font, glyph_id)
+        {
+            shapes.push((c, glyph_id, shape));
         }
     }
 
@@ -510,10 +510,10 @@ impl<'a> FontFace<'a> {
                 let Ok(r) = u16::try_from(right.to_u32()) else {
                     continue;
                 };
-                if let Some(value) = self.kerning(left, right) {
-                    if value != 0 {
-                        pairs.push(KerningPair::new(l, r, value));
-                    }
+                if let Some(value) = self.kerning(left, right)
+                    && value != 0
+                {
+                    pairs.push(KerningPair::new(l, r, value));
                 }
             }
         }
@@ -553,15 +553,15 @@ impl<'a> FontFace<'a> {
             }
         }
 
-        if let Ok(gpos) = self.font.gpos() {
-            if let Ok(lookup_list) = gpos.lookup_list() {
-                for lookup in lookup_list.lookups().iter().flatten() {
-                    let Ok(PositionSubtables::Pair(subtables)) = lookup.subtables() else {
-                        continue;
-                    };
-                    for subtable in subtables.iter().flatten() {
-                        Self::collect_pair_candidates(&subtable, &unique, &wanted, &mut candidates);
-                    }
+        if let Ok(gpos) = self.font.gpos()
+            && let Ok(lookup_list) = gpos.lookup_list()
+        {
+            for lookup in lookup_list.lookups().iter().flatten() {
+                let Ok(PositionSubtables::Pair(subtables)) = lookup.subtables() else {
+                    continue;
+                };
+                for subtable in subtables.iter().flatten() {
+                    Self::collect_pair_candidates(&subtable, &unique, &wanted, &mut candidates);
                 }
             }
         }
@@ -671,10 +671,10 @@ impl<'a> FontFace<'a> {
     ) {
         let mut lefts: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
         for &glyph in glyphs {
-            if coverage.get(glyph).is_some() {
-                if let Ok(class1) = u16::try_from(class_def1.get(glyph)) {
-                    lefts.entry(class1).or_default().push(glyph);
-                }
+            if coverage.get(glyph).is_some()
+                && let Ok(class1) = u16::try_from(class_def1.get(glyph))
+            {
+                lefts.entry(class1).or_default().push(glyph);
             }
         }
 

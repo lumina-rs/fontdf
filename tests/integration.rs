@@ -109,14 +109,14 @@ fn test_bulk_kerning_matches_pairwise() {
         let mut pairwise = Vec::new();
         for &left in &ids {
             for &right in &ids {
-                if let Some(value) = font.kerning(left, right) {
-                    if value != 0 {
-                        pairwise.push(fontdf::metrics::KerningPair::new(
-                            u16::try_from(left.to_u32()).unwrap(),
-                            u16::try_from(right.to_u32()).unwrap(),
-                            value,
-                        ));
-                    }
+                if let Some(value) = font.kerning(left, right)
+                    && value != 0
+                {
+                    pairwise.push(fontdf::metrics::KerningPair::new(
+                        u16::try_from(left.to_u32()).unwrap(),
+                        u16::try_from(right.to_u32()).unwrap(),
+                        value,
+                    ));
                 }
             }
         }

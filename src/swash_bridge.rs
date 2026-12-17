@@ -229,10 +229,10 @@ pub fn extract_ascii_shapes(font: &FontRef, size: f32) -> Vec<(char, GlyphId, Sw
 
     for c in ' '..='~' {
         let glyph_id = charmap.map(c);
-        if glyph_id != 0 {
-            if let Some(shape) = SwashShape::from_glyph(font, glyph_id, size) {
-                shapes.push((c, glyph_id, shape));
-            }
+        if glyph_id != 0
+            && let Some(shape) = SwashShape::from_glyph(font, glyph_id, size)
+        {
+            shapes.push((c, glyph_id, shape));
         }
     }
 

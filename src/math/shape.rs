@@ -103,10 +103,10 @@ impl Shape {
         }
 
         // We want outer to be clockwise (standard convention)
-        if let Some(outer) = self.contours.get_mut(outer_idx) {
-            if outer.winding() == Winding::CounterClockwise {
-                outer.reverse();
-            }
+        if let Some(outer) = self.contours.get_mut(outer_idx)
+            && outer.winding() == Winding::CounterClockwise
+        {
+            outer.reverse();
         }
 
         // For all other contours, determine if they're holes
@@ -190,7 +190,7 @@ impl Shape {
                 continue;
             }
 
-            let flattened = contour_index.polyline.chunks_exact(RAY_SAMPLES + 1);
+            let (flattened, _) = contour_index.polyline.as_chunks::<{ RAY_SAMPLES + 1 }>();
             for (bounds, polyline) in contour_index.edges.iter().zip(flattened) {
                 if !crosses_ray(point, *bounds) {
                     continue;

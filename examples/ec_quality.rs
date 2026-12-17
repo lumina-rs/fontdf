@@ -290,10 +290,10 @@ fn measure(
             for gx in lo_x..=hi_x {
                 let dx = gx as f32 - cx;
                 let dy = gy as f32 - cy;
-                if dx * dx + dy * dy <= radius_samples * radius_samples {
-                    if let Some(slot) = near_corner.get_mut(gy * gw + gx) {
-                        *slot = true;
-                    }
+                if dx * dx + dy * dy <= radius_samples * radius_samples
+                    && let Some(slot) = near_corner.get_mut(gy * gw + gx)
+                {
+                    *slot = true;
                 }
             }
         }

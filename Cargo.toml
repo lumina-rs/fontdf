@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/lumina-rs/fontdf"
 keywords = ["msdf", "sdf", "font", "distance-field", "text-rendering"]
 categories = ["graphics", "rendering", "game-development"]
-rust-version = "1.85"
+rust-version = "1.88"
 # Keep internal config, CI, agent instructions, local analysis docs, and
 # developer scripts out of the published crates.io tarball.
 exclude = [
