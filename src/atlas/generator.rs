@@ -71,7 +71,7 @@ pub struct GlyphRequest {
 /// The character variants resolve through the font's `cmap`; the glyph variants
 /// name glyphs directly, which is what a consumer that shapes its own text needs
 /// — a ligature or a positional form has no codepoint to ask for it by.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Charset {
     /// ASCII printable characters (32-126)
@@ -312,7 +312,7 @@ impl FontAtlasGenerator {
         // First pass: generate all glyph bitmaps and collect data.
         //
         // Every glyph is independent, so with the `rayon` feature this fans out
-        // across the thread pool. `filter_map(...).collect()` preserves charset
+        // across the thread pool. `collect::<Result<Vec<_>>>()` preserves charset
         // order in both paths, which keeps packing (and therefore the atlas
         // layout) identical whether or not the feature is enabled.
         #[cfg(feature = "rayon")]
@@ -320,13 +320,19 @@ impl FontAtlasGenerator {
             use rayon::prelude::*;
             requests
                 .par_iter()
-                .filter_map(|request| self.generate_one(font, &generator, request, units_per_em))
+                .map(|request| self.generate_one(font, &generator, request, units_per_em))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
                 .collect()
         };
         #[cfg(not(feature = "rayon"))]
         let glyph_data: Vec<GlyphGenData> = requests
             .iter()
-            .filter_map(|request| self.generate_one(font, &generator, request, units_per_em))
+            .map(|request| self.generate_one(font, &generator, request, units_per_em))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
             .collect();
 
         // Second pass: pack all glyphs
@@ -342,12 +348,10 @@ impl FontAtlasGenerator {
         }
 
         // Build atlas pages
-        let page_sizes = packer.used_sizes();
-        let mut pages: Vec<Bitmap> = page_sizes
-            .iter()
+        let mut pages: Vec<Bitmap> = (0..packer.page_count())
             .map(|_| {
-                // Create page with max dimensions (we'll trim or use actual packed area)
-                // Bitmap::try_new initializes to 128 (zero distance encoding)
+                // Create page with max dimensions (Bitmap::try_new initializes
+                // to 128, the zero-distance encoding).
                 Bitmap::try_new(self.max_width, self.max_height, self.format)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -437,15 +441,17 @@ impl FontAtlasGenerator {
 
     /// Generate the bitmap and metadata for a single glyph.
     ///
-    /// Returns `None` when the glyph has an outline but no bounding box, so
-    /// there is nothing to rasterize into.
+    /// Returns `Ok(None)` when the glyph has an outline but no bounding box, so
+    /// there is nothing to rasterize into. Returns `Err` before allocating if a
+    /// glyph's padded bitmap cannot fit in a page (protecting against hostile
+    /// font metrics triggering unbounded allocations).
     fn generate_one(
         &self,
         font: &impl FontSource,
         generator: &MsdfGenerator,
         request: &GlyphRequest,
         units_per_em: f32,
-    ) -> Option<GlyphGenData> {
+    ) -> Result<Option<GlyphGenData>> {
         let glyph_id = request.glyph_id;
 
         let advance_em = font
@@ -459,29 +465,59 @@ impl FontAtlasGenerator {
         // Get outline and generate SDF
         let Some(mut shape) = font.outline(glyph_id) else {
             // Glyph with no outline (e.g., space)
-            return Some(GlyphGenData {
+            return Ok(Some(GlyphGenData {
                 glyph_id,
                 codepoints: request.codepoints.clone(),
                 advance_em,
                 bitmap: Bitmap::new(0, 0, self.format),
                 plane_bounds: PlaneBounds::default(),
-            });
+            }));
         };
 
         // Scale shape from font units to em units
         shape.scale(1.0 / units_per_em);
 
-        let bounds = bounds_em?;
-        let result =
-            generator.generate_glyph(&mut shape, bounds, self.em_size, self.range, self.format);
+        let Some(bounds) = bounds_em else {
+            return Ok(None);
+        };
 
-        Some(GlyphGenData {
+        if !bounds.is_empty() && !shape.contours.is_empty() {
+            if !bounds.min.x.is_finite()
+                || !bounds.min.y.is_finite()
+                || !bounds.max.x.is_finite()
+                || !bounds.max.y.is_finite()
+            {
+                return Err(Error::invalid_config("glyph_bounds", "must be finite"));
+            }
+
+            // Reject glyphs larger than a single atlas page before allocating
+            // their bitmap, matching `MultiPagePacker::pack`'s bounds check.
+            let (width, height) =
+                MsdfGenerator::glyph_bitmap_dimensions(bounds, self.em_size, self.range);
+            let padded_w = width.checked_add(self.padding);
+            let padded_h = height.checked_add(self.padding);
+            if padded_w.is_none_or(|w| w > self.max_width)
+                || padded_h.is_none_or(|h| h > self.max_height)
+            {
+                return Err(Error::atlas_full(width, height));
+            }
+        }
+
+        let result = generator.try_generate_glyph(
+            &mut shape,
+            bounds,
+            self.em_size,
+            self.range,
+            self.format,
+        )?;
+
+        Ok(Some(GlyphGenData {
             glyph_id,
             codepoints: request.codepoints.clone(),
             advance_em,
             bitmap: result.bitmap,
             plane_bounds: result.plane_bounds,
-        })
+        }))
     }
 
     /// Extract kerning pairs for the generated glyphs.
@@ -499,7 +535,7 @@ impl FontAtlasGenerator {
         }
 
         // Ask for the pairs among these glyphs in one go. The font source decides
-        // how: the ttf-parser backend walks its kerning tables, and the default
+        // how: the skrifa backend walks its kerning tables, and the default
         // falls back to a query per combination.
         let mut unique_ids: Vec<u16> = positions.keys().copied().collect();
         unique_ids.sort_unstable();
@@ -673,13 +709,40 @@ impl GeneratedAtlas {
 /// Copy a glyph bitmap to an atlas page at the given position.
 fn copy_bitmap_to_atlas(atlas: &mut Bitmap, glyph: &Bitmap, x: u32, y: u32) {
     let channels = glyph.channels();
+    if channels != atlas.channels() || glyph.width() == 0 || glyph.height() == 0 {
+        return;
+    }
 
-    for gy in 0..glyph.height() {
-        for gx in 0..glyph.width() {
-            for c in 0..channels {
-                let value = glyph.get_channel(gx, gy, c);
-                atlas.set_channel(x + gx, y + gy, c, value);
-            }
+    let atlas_w = atlas.width() as usize;
+    let atlas_h = atlas.height() as usize;
+    let glyph_w = glyph.width() as usize;
+    let glyph_h = glyph.height() as usize;
+    let dst_x = x as usize;
+    let dst_y = y as usize;
+
+    let Some(end_x) = dst_x.checked_add(glyph_w) else {
+        return;
+    };
+    let Some(end_y) = dst_y.checked_add(glyph_h) else {
+        return;
+    };
+    if end_x > atlas_w || end_y > atlas_h {
+        return;
+    }
+
+    let row_bytes = glyph_w * channels;
+    let atlas_stride = atlas_w * channels;
+    let src_data = glyph.data();
+    let dst_data = atlas.data_mut();
+
+    for gy in 0..glyph_h {
+        let src_start = gy * row_bytes;
+        let dst_start = (dst_y + gy) * atlas_stride + dst_x * channels;
+        if let (Some(src_row), Some(dst_row)) = (
+            src_data.get(src_start..src_start + row_bytes),
+            dst_data.get_mut(dst_start..dst_start + row_bytes),
+        ) {
+            dst_row.copy_from_slice(src_row);
         }
     }
 }
@@ -928,5 +991,81 @@ mod tests {
         assert_eq!(atlas_gen.max_height, 4096);
         assert_eq!(atlas_gen.padding, 2);
         assert!(!atlas_gen.include_kerning);
+    }
+
+    /// A hostile font with tiny `units_per_em` and a huge glyph bounding box
+    /// must fail cleanly with `Error::AtlasFull` before allocating a giant
+    /// glyph bitmap.
+    #[test]
+    fn oversized_glyph_fails_before_allocating_bitmap() {
+        struct HostileFont;
+
+        impl FontSource for HostileFont {
+            fn metrics(&self) -> FontMetrics {
+                FontMetrics {
+                    units_per_em: 1,
+                    ascender: 1,
+                    descender: 0,
+                    line_gap: 0,
+                    cap_height: None,
+                    x_height: None,
+                    underline: None,
+                    strikeout: None,
+                }
+            }
+            fn units_per_em(&self) -> u16 {
+                1
+            }
+            fn glyph_id(&self, c: char) -> Option<u16> {
+                (c == 'A').then_some(1)
+            }
+            fn glyph_count(&self) -> u16 {
+                2
+            }
+            fn advance(&self, _: u16) -> Option<u16> {
+                Some(1)
+            }
+            fn bounds(&self, id: u16) -> Option<Rect> {
+                (id == 1).then_some(Rect::new(
+                    crate::math::Point2::new(0.0, 0.0),
+                    crate::math::Point2::new(32767.0, 32767.0),
+                ))
+            }
+            fn outline(&self, id: u16) -> Option<Shape> {
+                if id != 1 {
+                    return None;
+                }
+                let mut c = crate::math::Contour::new();
+                c.add_line(
+                    crate::math::Point2::new(0.0, 0.0),
+                    crate::math::Point2::new(1.0, 0.0),
+                );
+                c.add_line(
+                    crate::math::Point2::new(1.0, 0.0),
+                    crate::math::Point2::new(1.0, 1.0),
+                );
+                c.add_line(
+                    crate::math::Point2::new(1.0, 1.0),
+                    crate::math::Point2::new(0.0, 0.0),
+                );
+                let mut shape = Shape::new();
+                shape.add_contour(c);
+                Some(shape)
+            }
+            fn kerning(&self, _: u16, _: u16) -> Option<i16> {
+                None
+            }
+        }
+
+        let err = FontAtlasGenerator::new()
+            .with_em_size(48.0)
+            .with_max_size(512, 512)
+            .generate(&HostileFont, Charset::Custom(vec!['A']))
+            .expect_err("oversized glyph must be rejected before bitmap allocation");
+
+        assert!(
+            matches!(err, Error::AtlasFull { .. }),
+            "expected AtlasFull, got {err:?}"
+        );
     }
 }

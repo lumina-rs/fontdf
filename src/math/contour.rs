@@ -41,7 +41,7 @@ impl Winding {
 }
 
 /// A stored edge segment with type information.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EdgeSegment {
     /// Line segment
     Line(LineSegment),
@@ -52,47 +52,49 @@ pub enum EdgeSegment {
 }
 
 impl EdgeSegment {
-    /// Get this segment as a trait object
-    pub fn as_segment(&self) -> &dyn Segment {
-        match self {
-            EdgeSegment::Line(s) => s,
-            EdgeSegment::Quadratic(s) => s,
-            EdgeSegment::Cubic(s) => s,
-        }
-    }
-
-    /// Get this segment as a mutable trait object
-    pub fn as_segment_mut(&mut self) -> &mut dyn Segment {
-        match self {
-            EdgeSegment::Line(s) => s,
-            EdgeSegment::Quadratic(s) => s,
-            EdgeSegment::Cubic(s) => s,
-        }
-    }
-
     /// Get the start point
     pub fn start(&self) -> Point2 {
-        self.as_segment().start()
+        match self {
+            EdgeSegment::Line(s) => s.start(),
+            EdgeSegment::Quadratic(s) => s.start(),
+            EdgeSegment::Cubic(s) => s.start(),
+        }
     }
 
     /// Get the end point
     pub fn end(&self) -> Point2 {
-        self.as_segment().end()
+        match self {
+            EdgeSegment::Line(s) => s.end(),
+            EdgeSegment::Quadratic(s) => s.end(),
+            EdgeSegment::Cubic(s) => s.end(),
+        }
     }
 
     /// Get the color
     pub fn color(&self) -> EdgeColor {
-        self.as_segment().color()
+        match self {
+            EdgeSegment::Line(s) => s.color(),
+            EdgeSegment::Quadratic(s) => s.color(),
+            EdgeSegment::Cubic(s) => s.color(),
+        }
     }
 
     /// Set the color
     pub fn set_color(&mut self, color: EdgeColor) {
-        self.as_segment_mut().set_color(color);
+        match self {
+            EdgeSegment::Line(s) => s.set_color(color),
+            EdgeSegment::Quadratic(s) => s.set_color(color),
+            EdgeSegment::Cubic(s) => s.set_color(color),
+        }
     }
 
     /// Compute signed distance from a point
     pub fn signed_distance(&self, point: Point2) -> SignedDistance {
-        self.as_segment().signed_distance(point)
+        match self {
+            EdgeSegment::Line(s) => s.signed_distance(point),
+            EdgeSegment::Quadratic(s) => s.signed_distance(point),
+            EdgeSegment::Cubic(s) => s.signed_distance(point),
+        }
     }
 
     /// Signed distance to this edge's tangent lines, extended past its ends.
@@ -100,22 +102,56 @@ impl EdgeSegment {
     /// See [`Segment::pseudo_distance`]; this is what a multi-channel field
     /// samples so that a corner survives reconstruction.
     pub fn pseudo_distance(&self, point: Point2) -> SignedDistance {
-        self.as_segment().pseudo_distance(point)
+        match self {
+            EdgeSegment::Line(s) => s.pseudo_distance(point),
+            EdgeSegment::Quadratic(s) => s.pseudo_distance(point),
+            EdgeSegment::Cubic(s) => s.pseudo_distance(point),
+        }
     }
 
     /// Get the direction at a parameter
     pub fn direction(&self, t: f32) -> Vec2 {
-        self.as_segment().direction(t)
+        match self {
+            EdgeSegment::Line(s) => s.direction(t),
+            EdgeSegment::Quadratic(s) => s.direction(t),
+            EdgeSegment::Cubic(s) => s.direction(t),
+        }
     }
 
     /// Get the bounds
     pub fn bounds(&self) -> Rect {
-        self.as_segment().bounds()
+        match self {
+            EdgeSegment::Line(s) => s.bounds(),
+            EdgeSegment::Quadratic(s) => s.bounds(),
+            EdgeSegment::Cubic(s) => s.bounds(),
+        }
     }
 
     /// Sample the curve at parameter t
     pub fn sample(&self, t: f32) -> Point2 {
-        self.as_segment().sample(t)
+        match self {
+            EdgeSegment::Line(s) => s.sample(t),
+            EdgeSegment::Quadratic(s) => s.sample(t),
+            EdgeSegment::Cubic(s) => s.sample(t),
+        }
+    }
+
+    /// Split this edge at parameter `t`, returning the two sub-edges with the same color.
+    pub fn split_at(&self, t: f32) -> (Self, Self) {
+        match self {
+            EdgeSegment::Line(s) => {
+                let (a, b) = s.split_at(t);
+                (EdgeSegment::Line(a), EdgeSegment::Line(b))
+            }
+            EdgeSegment::Quadratic(s) => {
+                let (a, b) = s.split_at(t);
+                (EdgeSegment::Quadratic(a), EdgeSegment::Quadratic(b))
+            }
+            EdgeSegment::Cubic(s) => {
+                let (a, b) = s.split_at(t);
+                (EdgeSegment::Cubic(a), EdgeSegment::Cubic(b))
+            }
+        }
     }
 
     /// Return a copy of this edge scaled uniformly about the origin by `scale`,
@@ -148,30 +184,22 @@ impl EdgeSegment {
 ///
 /// Contours form the building blocks of glyphs. A simple glyph like 'I' has
 /// one contour, while 'O' has two (outer and inner), and '8' has three.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Contour {
     /// The edge segments making up this contour
     pub edges: Vec<EdgeSegment>,
-
-    /// Cached winding direction. None if not yet computed.
-    /// Use `winding()` to compute and cache, or `cached_winding()` to check cache.
-    cached_winding: Option<Winding>,
 }
 
 impl Contour {
     /// Create an empty contour
     pub fn new() -> Self {
-        Self {
-            edges: Vec::new(),
-            cached_winding: None,
-        }
+        Self { edges: Vec::new() }
     }
 
     /// Create a contour with pre-allocated capacity
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             edges: Vec::with_capacity(capacity),
-            cached_winding: None,
         }
     }
 
@@ -220,29 +248,7 @@ impl Contour {
     /// Compute the winding direction of this contour.
     ///
     /// Uses the shoelace formula to compute the signed area.
-    /// The result is cached for future calls.
-    pub fn winding(&mut self) -> Winding {
-        if let Some(w) = self.cached_winding {
-            return w;
-        }
-
-        let winding = self.compute_winding();
-        self.cached_winding = Some(winding);
-        winding
-    }
-
-    /// Get the cached winding without computing if not cached.
-    pub fn cached_winding(&self) -> Option<Winding> {
-        self.cached_winding
-    }
-
-    /// Set the winding direction (e.g., after normalization).
-    pub fn set_winding(&mut self, winding: Winding) {
-        self.cached_winding = Some(winding);
-    }
-
-    /// Compute winding direction without caching.
-    fn compute_winding(&self) -> Winding {
+    pub fn winding(&self) -> Winding {
         let mut area = 0.0;
 
         for edge in &self.edges {
@@ -272,10 +278,6 @@ impl Contour {
     /// This follows the standard MSDF convention:
     /// - Positive distance = inside the shape
     /// - Negative distance = outside the shape
-    ///
-    /// **Important**: For correct sign interpretation, call `winding()` first
-    /// to cache the winding direction. If winding is not cached, this method
-    /// will compute it (but this is more expensive).
     pub fn signed_distance(&self, point: Point2) -> SignedDistance {
         let mut min_dist = SignedDistance::INFINITE;
 
@@ -292,11 +294,7 @@ impl Contour {
         //
         // We want standard MSDF convention: inside = positive, outside = negative.
         // So we flip the sign for CCW contours to make inside positive.
-        let winding = self
-            .cached_winding
-            .unwrap_or_else(|| self.compute_winding());
-
-        if winding == Winding::CounterClockwise {
+        if self.winding() == Winding::CounterClockwise {
             // Flip sign for CCW contours to maintain inside = positive
             SignedDistance::new(-min_dist.distance, min_dist.dot)
         } else {
@@ -339,7 +337,6 @@ impl Contour {
     /// Reverse the direction of this contour.
     ///
     /// This reverses the order of edges and flips each edge's direction.
-    /// The winding direction cache is updated to reflect the reversal.
     pub fn reverse(&mut self) {
         self.edges.reverse();
 
@@ -357,11 +354,6 @@ impl Contour {
                 }
             };
         }
-
-        // Update cached winding if it was computed
-        if let Some(w) = self.cached_winding {
-            self.cached_winding = Some(w.reverse());
-        }
     }
 
     /// Scale all edges in this contour uniformly about the origin by `scale`,
@@ -370,7 +362,6 @@ impl Contour {
         for edge in &mut self.edges {
             *edge = edge.scale(scale);
         }
-        self.cached_winding = None;
     }
 }
 
@@ -491,12 +482,10 @@ mod tests {
 
     #[test]
     fn test_contour_winding() {
-        let mut c = make_square_contour();
-        // Counter-clockwise when going right, up, left, down
+        let c = make_square_contour();
+        // The square goes: right -> up -> left -> down (CCW in Y-up coordinates)
         let winding = c.winding();
-        // The square goes: right -> up -> left -> down
-        // This is counter-clockwise in standard coordinates
-        assert!(winding.is_clockwise() || winding.is_counter_clockwise()); // Just check it runs
+        assert_eq!(winding, Winding::CounterClockwise);
     }
 
     #[test]
@@ -536,11 +525,9 @@ mod tests {
     #[test]
     fn test_contour_reverse() {
         let mut c = make_square_contour();
-        let original_winding = c.winding(); // Computes and caches
-        c.reverse(); // Should flip the cached winding
-        // The cached winding should now be the opposite
-        let reversed_winding = c.cached_winding().expect("winding should be cached");
-        assert_ne!(original_winding, reversed_winding);
+        let original_winding = c.winding();
+        c.reverse();
+        assert_ne!(original_winding, c.winding());
     }
 
     #[test]
@@ -584,9 +571,9 @@ mod tests {
         assert_eq!(sc.color, EdgeColor::YELLOW);
 
         let mut c = make_square_contour();
-        c.winding();
+        let original_winding = c.winding();
         c.scale(2.0);
-        assert!(c.cached_winding().is_none());
+        assert_eq!(c.winding(), original_winding);
         let bounds = c.bounds();
         assert!((bounds.max.x - 20.0).abs() < 1e-6);
         assert!((bounds.max.y - 20.0).abs() < 1e-6);

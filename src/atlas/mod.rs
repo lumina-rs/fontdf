@@ -26,8 +26,8 @@
 //! # fn main() {}
 //! ```
 
-pub mod generator;
-pub mod types;
+mod generator;
+mod types;
 
 // Re-export types
 pub use generator::{Charset, FontAtlasGenerator, GeneratedAtlas, GlyphRequest};

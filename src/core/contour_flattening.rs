@@ -17,34 +17,7 @@
 //! 3. Ensuring all 3 channels meet at each intersection point
 
 use super::planarizer::ForcedCorners;
-use crate::math::segment::EdgeColor;
-use crate::math::{Point2, Shape, Winding};
-
-/// Check if a shape has overlapping same-winding contours that need special handling.
-///
-/// This detects the component composition pattern used by fonts like San Francisco,
-/// where multiple clockwise (filled) contours overlap spatially.
-pub fn has_overlapping_same_winding_contours(shape: &mut Shape) -> bool {
-    // Collect CW contours and check for bounding box overlaps
-    let mut cw_contours: Vec<(usize, crate::math::Rect)> = Vec::new();
-
-    for (i, contour) in shape.contours.iter_mut().enumerate() {
-        if contour.winding() == Winding::Clockwise {
-            cw_contours.push((i, contour.bounds()));
-        }
-    }
-
-    // Check for overlapping bounding boxes
-    for (i, (_, bounds_i)) in cw_contours.iter().enumerate() {
-        for (_, bounds_j) in cw_contours.iter().skip(i + 1) {
-            if bounds_i.intersection(bounds_j).is_some() {
-                return true;
-            }
-        }
-    }
-
-    false
-}
+use crate::math::{EdgeColor, Point2, Shape};
 
 /// Coordinate edge colors at cross-contour intersection points.
 ///
@@ -234,133 +207,51 @@ fn coordinate_colors_at_intersection(shape: &mut Shape, group: &[CornerEdge]) {
     }
 }
 
-/// Identifies contour groups that should be colored together.
-///
-/// When contours overlap, they effectively form a single visual shape and should
-/// be edge-colored as a unit. This function returns groups of contour indices
-/// that are connected through overlaps.
-pub fn find_connected_contour_groups(shape: &mut Shape) -> Vec<Vec<usize>> {
-    let n = shape.contours.len();
-    if n == 0 {
-        return Vec::new();
-    }
-
-    // Build adjacency based on bounding box overlaps
-    let mut bounds: Vec<crate::math::Rect> = Vec::with_capacity(n);
-    let mut windings: Vec<Winding> = Vec::with_capacity(n);
-
-    for contour in &mut shape.contours {
-        bounds.push(contour.bounds());
-        windings.push(contour.winding());
-    }
-
-    // Union-find to group connected contours
-    let mut parent: Vec<usize> = (0..n).collect();
-
-    fn find(parent: &mut [usize], i: usize) -> usize {
-        let Some(&p) = parent.get(i) else {
-            return i;
-        };
-        if p == i {
-            return i;
-        }
-
-        // Path compression: point this entry straight at the root.
-        let root = find(parent, p);
-        if let Some(slot) = parent.get_mut(i) {
-            *slot = root;
-        }
-        root
-    }
-
-    fn union(parent: &mut [usize], i: usize, j: usize) {
-        let pi = find(parent, i);
-        let pj = find(parent, j);
-        if pi != pj
-            && let Some(slot) = parent.get_mut(pi)
-        {
-            *slot = pj;
-        }
-    }
-
-    // Connect contours that overlap AND have the same winding
-    let contours = || windings.iter().zip(&bounds).enumerate();
-    for (i, (winding_i, bounds_i)) in contours() {
-        for (j, (winding_j, bounds_j)) in contours().skip(i + 1) {
-            if winding_i == winding_j && bounds_i.intersection(bounds_j).is_some() {
-                union(&mut parent, i, j);
-            }
-        }
-    }
-
-    // Build groups from union-find in deterministic order.
-    let mut group_map: std::collections::BTreeMap<usize, Vec<usize>> =
-        std::collections::BTreeMap::new();
-    for i in 0..n {
-        let root = find(&mut parent, i);
-        group_map.entry(root).or_default().push(i);
-    }
-
-    group_map.into_values().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::edge_coloring::{DEFAULT_ANGLE_THRESHOLD, color_edges_with_forced};
+    use crate::core::planarizer;
     use crate::math::Contour;
 
-    fn make_square_contour_cw(x: f32, y: f32, size: f32) -> Contour {
-        // Create a clockwise contour using the shoelace formula orientation.
-        // For positive area (CW): go up on left, right on top, down on right, left on bottom
-        // Path: bottom-left -> top-left -> top-right -> bottom-right -> bottom-left
+    fn make_diamond_contour_cw(cx: f32, cy: f32, r: f32) -> Contour {
         let mut c = Contour::new();
-        c.add_line(Point2::new(x, y), Point2::new(x, y + size)); // left side: up
-        c.add_line(Point2::new(x, y + size), Point2::new(x + size, y + size)); // top: left to right
-        c.add_line(Point2::new(x + size, y + size), Point2::new(x + size, y)); // right side: down
-        c.add_line(Point2::new(x + size, y), Point2::new(x, y)); // bottom: right to left
+        c.add_line(Point2::new(cx - r, cy), Point2::new(cx, cy + r));
+        c.add_line(Point2::new(cx, cy + r), Point2::new(cx + r, cy));
+        c.add_line(Point2::new(cx + r, cy), Point2::new(cx, cy - r));
+        c.add_line(Point2::new(cx, cy - r), Point2::new(cx - r, cy));
         c
     }
 
     #[test]
-    fn test_has_overlapping_same_winding_contours() {
-        // Two overlapping CW squares
+    fn coordinate_cross_contour_colors_covers_all_rgb_at_intersections() {
         let mut shape = Shape::new();
-        shape.add_contour(make_square_contour_cw(0.0, 0.0, 10.0));
-        shape.add_contour(make_square_contour_cw(5.0, 0.0, 10.0)); // Overlaps
+        shape.add_contour(make_diamond_contour_cw(0.0, 0.0, 10.0));
+        shape.add_contour(make_diamond_contour_cw(8.0, 0.0, 10.0));
 
-        assert!(has_overlapping_same_winding_contours(&mut shape));
-    }
+        let forced = planarizer::resolve_intersections(&mut shape);
+        assert!(!forced.is_empty());
 
-    #[test]
-    fn test_no_overlap_separate_contours() {
-        // Two non-overlapping CW squares
-        let mut shape = Shape::new();
-        shape.add_contour(make_square_contour_cw(0.0, 0.0, 10.0));
-        shape.add_contour(make_square_contour_cw(20.0, 0.0, 10.0)); // No overlap
+        color_edges_with_forced(&mut shape, DEFAULT_ANGLE_THRESHOLD, &forced);
+        // Force both contours at a shared intersection to the same color so
+        // coordination has work to do.
+        for idx in forced.iter() {
+            shape.contours[idx.contour].edges[idx.edge].set_color(EdgeColor::YELLOW);
+        }
 
-        assert!(!has_overlapping_same_winding_contours(&mut shape));
-    }
+        coordinate_cross_contour_colors(&mut shape, &forced);
 
-    #[test]
-    fn test_find_connected_groups() {
-        // Three contours: two overlapping, one separate
-        let mut shape = Shape::new();
-        shape.add_contour(make_square_contour_cw(0.0, 0.0, 10.0));
-        shape.add_contour(make_square_contour_cw(5.0, 0.0, 10.0)); // Overlaps with 0
-        shape.add_contour(make_square_contour_cw(50.0, 0.0, 10.0)); // Separate
-
-        let groups = find_connected_contour_groups(&mut shape);
-
-        // Should have 2 groups: {0, 1} and {2}
-        assert_eq!(groups.len(), 2);
-
-        // Find the group with 2 elements
-        let large_group = groups.iter().find(|g| g.len() == 2).unwrap();
-        assert!(large_group.contains(&0));
-        assert!(large_group.contains(&1));
-
-        // Find the group with 1 element
-        let small_group = groups.iter().find(|g| g.len() == 1).unwrap();
-        assert!(small_group.contains(&2));
+        let groups = group_corners_by_location(&shape, &forced);
+        assert!(!groups.is_empty());
+        for group in groups {
+            let (mut r, mut g, mut b) = (false, false, false);
+            for corner in group {
+                let c = shape.contours[corner.contour_idx].edges[corner.edge_idx].color();
+                r |= c.red;
+                g |= c.green;
+                b |= c.blue;
+            }
+            assert!(r && g && b, "intersection group must cover R, G, and B");
+        }
     }
 }

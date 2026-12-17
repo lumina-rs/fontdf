@@ -8,7 +8,7 @@ use crate::Error;
 /// The bitmap stores distance values encoded as unsigned bytes (0-255).
 /// The encoding maps the distance range [-range, +range] to [0, 255],
 /// where 128 represents zero distance (on the edge).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bitmap {
     /// Width in pixels
     width: u32,

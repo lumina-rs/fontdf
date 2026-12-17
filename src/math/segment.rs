@@ -7,19 +7,6 @@
 
 use super::{Point2, SignedDistance, Vec2};
 
-/// Enum wrapper for concrete segment types.
-///
-/// This allows pattern matching on segment types without dynamic casting.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TypedSegment {
-    /// A straight line segment
-    Line(LineSegment),
-    /// A quadratic Bézier curve segment
-    Quadratic(QuadraticSegment),
-    /// A cubic Bézier curve segment
-    Cubic(CubicSegment),
-}
-
 /// Edge color for multi-channel SDF generation.
 ///
 /// In MSDF, each edge segment is assigned a color (or combination of colors).
@@ -185,20 +172,10 @@ pub trait Segment {
     /// Get the bounding box of the segment.
     fn bounds(&self) -> super::Rect;
 
-    /// Split the segment at parameter t, returning two segments.
-    fn split_at(
-        &self,
-        t: f32,
-    ) -> (
-        Box<dyn Segment + Send + Sync>,
-        Box<dyn Segment + Send + Sync>,
-    );
-
-    /// Convert to enum for pattern matching.
-    fn to_typed(&self) -> TypedSegment;
-
-    /// Creates a boxed clone of this segment.
-    fn clone_box(&self) -> Box<dyn Segment + Send + Sync>;
+    /// Split the segment at parameter `t`, returning two sub-segments.
+    fn split_at(&self, t: f32) -> (Self, Self)
+    where
+        Self: Sized;
 }
 
 /// A straight line segment.
@@ -313,26 +290,12 @@ impl Segment for LineSegment {
         super::Rect::new(self.p0.min(self.p1), self.p0.max(self.p1))
     }
 
-    fn split_at(
-        &self,
-        t: f32,
-    ) -> (
-        Box<dyn Segment + Send + Sync>,
-        Box<dyn Segment + Send + Sync>,
-    ) {
+    fn split_at(&self, t: f32) -> (Self, Self) {
         let mid = self.sample(t);
         (
-            Box::new(LineSegment::with_color(self.p0, mid, self.color)),
-            Box::new(LineSegment::with_color(mid, self.p1, self.color)),
+            LineSegment::with_color(self.p0, mid, self.color),
+            LineSegment::with_color(mid, self.p1, self.color),
         )
-    }
-
-    fn to_typed(&self) -> TypedSegment {
-        TypedSegment::Line(*self)
-    }
-
-    fn clone_box(&self) -> Box<dyn Segment + Send + Sync> {
-        Box::new(*self) // LineSegment is Copy
     }
 }
 
@@ -535,30 +498,16 @@ impl Segment for QuadraticSegment {
         bounds
     }
 
-    fn split_at(
-        &self,
-        t: f32,
-    ) -> (
-        Box<dyn Segment + Send + Sync>,
-        Box<dyn Segment + Send + Sync>,
-    ) {
+    fn split_at(&self, t: f32) -> (Self, Self) {
         // De Casteljau subdivision
         let p01 = self.p0.lerp(self.p1, t);
         let p12 = self.p1.lerp(self.p2, t);
         let p012 = p01.lerp(p12, t);
 
         (
-            Box::new(QuadraticSegment::with_color(self.p0, p01, p012, self.color)),
-            Box::new(QuadraticSegment::with_color(p012, p12, self.p2, self.color)),
+            QuadraticSegment::with_color(self.p0, p01, p012, self.color),
+            QuadraticSegment::with_color(p012, p12, self.p2, self.color),
         )
-    }
-
-    fn to_typed(&self) -> TypedSegment {
-        TypedSegment::Quadratic(*self)
-    }
-
-    fn clone_box(&self) -> Box<dyn Segment + Send + Sync> {
-        Box::new(*self) // QuadraticSegment is Copy
     }
 }
 
@@ -810,13 +759,7 @@ impl Segment for CubicSegment {
         bounds
     }
 
-    fn split_at(
-        &self,
-        t: f32,
-    ) -> (
-        Box<dyn Segment + Send + Sync>,
-        Box<dyn Segment + Send + Sync>,
-    ) {
+    fn split_at(&self, t: f32) -> (Self, Self) {
         // De Casteljau subdivision
         let p01 = self.p0.lerp(self.p1, t);
         let p12 = self.p1.lerp(self.p2, t);
@@ -826,21 +769,9 @@ impl Segment for CubicSegment {
         let p0123 = p012.lerp(p123, t);
 
         (
-            Box::new(CubicSegment::with_color(
-                self.p0, p01, p012, p0123, self.color,
-            )),
-            Box::new(CubicSegment::with_color(
-                p0123, p123, p23, self.p3, self.color,
-            )),
+            CubicSegment::with_color(self.p0, p01, p012, p0123, self.color),
+            CubicSegment::with_color(p0123, p123, p23, self.p3, self.color),
         )
-    }
-
-    fn to_typed(&self) -> TypedSegment {
-        TypedSegment::Cubic(*self)
-    }
-
-    fn clone_box(&self) -> Box<dyn Segment + Send + Sync> {
-        Box::new(*self) // CubicSegment is Copy
     }
 }
 

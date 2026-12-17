@@ -20,17 +20,7 @@ use crate::math::intersection::{
     Intersection, intersect_curves_subdivision, intersect_line_cubic, intersect_line_quadratic,
     intersect_lines,
 };
-use crate::math::segment::{Segment, TypedSegment};
 use crate::math::{EdgeSegment, Shape};
-
-/// Convert a boxed segment back to an EdgeSegment enum.
-fn boxed_to_edge_segment(seg: Box<dyn Segment + Send + Sync>) -> EdgeSegment {
-    match seg.to_typed() {
-        TypedSegment::Line(l) => EdgeSegment::Line(l),
-        TypedSegment::Quadratic(q) => EdgeSegment::Quadratic(q),
-        TypedSegment::Cubic(c) => EdgeSegment::Cubic(c),
-    }
-}
 
 /// Indices identifying a specific edge in a shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -146,12 +136,9 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                     }
 
                     // Handle all segment type combinations
-                    let typed1 = edge1.as_segment().to_typed();
-                    let typed2 = edge2.as_segment().to_typed();
-
-                    match (&typed1, &typed2) {
+                    match (edge1, edge2) {
                         // Line-Line
-                        (TypedSegment::Line(l1), TypedSegment::Line(l2)) => {
+                        (EdgeSegment::Line(l1), EdgeSegment::Line(l2)) => {
                             if let Intersection::Point { t1, t2, .. } =
                                 intersect_lines(l1.p0, l1.p1, l2.p0, l2.p1)
                             {
@@ -161,14 +148,14 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                         }
 
                         // Line-Quadratic
-                        (TypedSegment::Line(l), TypedSegment::Quadratic(q)) => {
+                        (EdgeSegment::Line(l), EdgeSegment::Quadratic(q)) => {
                             for (t_l, t_q) in intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
                             {
                                 add_split_if_valid(&mut splits, c1_idx, e1_idx, t_l);
                                 add_split_if_valid(&mut splits, c2_idx, e2_idx, t_q);
                             }
                         }
-                        (TypedSegment::Quadratic(q), TypedSegment::Line(l)) => {
+                        (EdgeSegment::Quadratic(q), EdgeSegment::Line(l)) => {
                             for (t_l, t_q) in intersect_line_quadratic(l.p0, l.p1, q.p0, q.p1, q.p2)
                             {
                                 add_split_if_valid(&mut splits, c1_idx, e1_idx, t_q);
@@ -177,7 +164,7 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                         }
 
                         // Line-Cubic
-                        (TypedSegment::Line(l), TypedSegment::Cubic(c)) => {
+                        (EdgeSegment::Line(l), EdgeSegment::Cubic(c)) => {
                             for (t_l, t_c) in
                                 intersect_line_cubic(l.p0, l.p1, c.p0, c.p1, c.p2, c.p3)
                             {
@@ -185,7 +172,7 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                                 add_split_if_valid(&mut splits, c2_idx, e2_idx, t_c);
                             }
                         }
-                        (TypedSegment::Cubic(c), TypedSegment::Line(l)) => {
+                        (EdgeSegment::Cubic(c), EdgeSegment::Line(l)) => {
                             for (t_l, t_c) in
                                 intersect_line_cubic(l.p0, l.p1, c.p0, c.p1, c.p2, c.p3)
                             {
@@ -196,12 +183,10 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
 
                         // Curve-Curve: use subdivision method
                         _ => {
-                            let seg1 = edge1.as_segment();
-                            let seg2 = edge2.as_segment();
                             let intersections = intersect_curves_subdivision(
-                                &|t| seg1.sample(t),
+                                &|t| edge1.sample(t),
                                 edge1.bounds(),
-                                &|t| seg2.sample(t),
+                                &|t| edge2.sample(t),
                                 edge2.bounds(),
                                 (0.0, 1.0),
                                 (0.0, 1.0),
@@ -228,14 +213,14 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
         for (edge, edge_splits) in contour.edges.iter().zip(contour_splits.iter_mut()) {
             if edge_splits.is_empty() {
                 // No splits needed, keep edge as-is
-                new_edges.push(edge.clone());
+                new_edges.push(*edge);
                 new_edge_idx += 1;
             } else {
                 // Sort and deduplicate split parameters
                 edge_splits.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 edge_splits.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
 
-                let mut current_segment = edge.as_segment().clone_box();
+                let mut current_segment = *edge;
                 let mut current_t_origin = 0.0f32;
 
                 for &t_world in edge_splits.iter() {
@@ -254,7 +239,7 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                     let t_local = (t_world - current_t_origin) / denom;
                     let (part1, part2) = current_segment.split_at(t_local);
 
-                    new_edges.push(boxed_to_edge_segment(part1));
+                    new_edges.push(part1);
                     // Mark the NEXT edge (part2's start) as a forced corner
                     forced_corners.add(c_idx, new_edge_idx + 1);
                     new_edge_idx += 1;
@@ -264,7 +249,7 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                 }
 
                 // Push the final segment
-                new_edges.push(boxed_to_edge_segment(current_segment));
+                new_edges.push(current_segment);
                 new_edge_idx += 1;
             }
         }

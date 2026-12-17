@@ -10,8 +10,7 @@
 //! 3. Assign colors to edge groups such that adjacent groups have different colors
 //! 4. At corners, ensure all three colors meet
 
-use crate::math::segment::EdgeColor;
-use crate::math::{Contour, Shape, Vec2};
+use crate::math::{Contour, EdgeColor, Shape, Vec2};
 use std::f32::consts::PI;
 
 use super::planarizer::ForcedCorners;

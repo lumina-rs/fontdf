@@ -9,8 +9,10 @@
 
 use proptest::prelude::*;
 
-use fontdf::math::segment::{CubicSegment, LineSegment, QuadraticSegment, Segment};
-use fontdf::math::{Contour, Point2, Rect, Shape, SignedDistance};
+use fontdf::math::{
+    Contour, CubicSegment, LineSegment, Point2, QuadraticSegment, Rect, Segment, Shape,
+    SignedDistance,
+};
 
 // --- Strategies ---
 
@@ -185,7 +187,7 @@ proptest! {
         x in -100.0f32..100.0, y in -100.0f32..100.0,
         size in 1.0f32..100.0,
     ) {
-        let mut c = square_contour(x, y, size);
+        let c = square_contour(x, y, size);
         let w1 = c.winding();
         let w2 = c.winding();
         prop_assert_eq!(w1, w2, "winding should be deterministic");

@@ -14,7 +14,7 @@ use super::{Contour, Point2, Rect, SignedDistance, Winding};
 ///
 /// For example, the letter 'O' is a shape with two contours: an outer ring
 /// (clockwise) and an inner hole (counter-clockwise).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shape {
     /// The contours that make up this shape
     pub contours: Vec<Contour>,

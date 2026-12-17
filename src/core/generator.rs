@@ -31,14 +31,14 @@
 //! rendering at any font size.
 
 use super::bitmap::Bitmap;
-use super::config::{DEFAULT_ANGLE_THRESHOLD, DistanceFieldFormat, MsdfConfig};
+use super::config::{DistanceFieldFormat, MsdfConfig};
 use super::contour_flattening::coordinate_cross_contour_colors;
-use super::edge_coloring::color_edges_with_forced;
+use super::edge_coloring::{DEFAULT_ANGLE_THRESHOLD, color_edges_with_forced};
 use super::error_correction::{
     ErrorCorrectionConfig, ErrorCorrectionMode, OutlineProbe, correct_errors,
 };
 use super::planarizer;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::math::{EdgeSegment, Point2, Rect, Shape, ShapeIndex, SignedDistance};
 
 /// Result of MSDF/SDF generation, containing the bitmap and transform metadata.
@@ -68,7 +68,7 @@ use crate::math::{EdgeSegment, Point2, Rect, Shape, ShapeIndex, SignedDistance};
 /// // Where shape y=0 maps in the bitmap (baseline), accounting for Y-flip
 /// let _origin_y = (result.bitmap.height() as f32) - result.translate_y;
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GeneratedBitmap {
     /// The generated distance field bitmap.
     pub bitmap: Bitmap,
@@ -220,7 +220,7 @@ impl GlyphTransform {
 ///
 /// The [`plane_bounds`](Self::plane_bounds) field provides positioning information
 /// in em units, making it trivial to render text at any font size.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GeneratedGlyph {
     /// The distance field bitmap (sized to content + padding).
     pub bitmap: Bitmap,
@@ -379,53 +379,10 @@ impl MsdfGenerator {
             };
         }
 
-        // Convert glyph bounds from em units to pixels
-        let pixel_bounds = Rect::new(
-            Point2::new(glyph_bounds.min.x * em_size, glyph_bounds.min.y * em_size),
-            Point2::new(glyph_bounds.max.x * em_size, glyph_bounds.max.y * em_size),
-        );
+        let (width, height, plane_bounds, transform) =
+            compute_glyph_layout(glyph_bounds, em_size, range);
 
-        // Add SDF range padding to get the bitmap size
-        let padded_bounds = pixel_bounds.expand(range);
-
-        // Compute bitmap dimensions (round up to ensure coverage)
-        // Use a small epsilon to avoid floating-point errors causing spurious rounding up
-        // (e.g., 32.0000001 becoming 33 instead of 32)
-        const EPSILON: f32 = 1e-4;
-        // Glyph bitmap dimensions are small positive values; clamping before
-        // the cast makes it sound for degenerate bounds too.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        fn to_pixel_dim(value: f32) -> u32 {
-            let rounded = if (value - value.round()).abs() < EPSILON {
-                value.round()
-            } else {
-                value.ceil()
-            };
-            rounded.clamp(1.0, u32::MAX as f32) as u32
-        }
-        let width = to_pixel_dim(padded_bounds.width());
-        let height = to_pixel_dim(padded_bounds.height());
-
-        // plane_bounds must match the ACTUAL bitmap dimensions exactly.
-        // This ensures correct UV-to-screen mapping when rendering.
-        //
-        // The bitmap covers from padded_bounds.min to padded_bounds.min + (width, height).
-        // Convert these pixel coordinates back to em units for plane_bounds.
-        let plane_bounds = PlaneBounds::new(
-            padded_bounds.min.x / em_size,
-            padded_bounds.min.y / em_size,
-            (padded_bounds.min.x + width as f32) / em_size,
-            (padded_bounds.min.y + height as f32) / em_size,
-        );
-
-        // Create output bitmap and compute the pixel-to-em transform.
-        //
-        // Since padded_bounds.min represents the left/bottom of the bitmap in pixel coords,
-        // shape x=0 maps to bitmap x = -padded_bounds.min.x = range - glyph_bounds.min.x * em_size.
         let mut bitmap = Bitmap::new(width, height, format);
-        let transform =
-            GlyphTransform::new(range, em_size, -padded_bounds.min.x, -padded_bounds.min.y);
-
         self.prepare_and_rasterize(
             shape,
             &mut bitmap,
@@ -440,9 +397,78 @@ impl MsdfGenerator {
         }
     }
 
-    /// Prepare `shape` (cache contour windings, resolve self-intersections, and
-    /// assign edge colors for multi-channel formats), compute its transform, and
-    /// rasterize the distance field into `bitmap`.
+    /// Fallible version of [`generate_glyph`](Self::generate_glyph) for untrusted inputs.
+    ///
+    /// Validates `em_size`, `range`, and `glyph_bounds` and allocates the output
+    /// bitmap fallibly so malformed or hostile font metrics return an [`Error`]
+    /// instead of panicking or exhausting memory.
+    pub fn try_generate_glyph(
+        &self,
+        shape: &mut Shape,
+        glyph_bounds: Rect,
+        em_size: f32,
+        range: f32,
+        format: DistanceFieldFormat,
+    ) -> Result<GeneratedGlyph> {
+        if !em_size.is_finite() || em_size <= 0.0 {
+            return Err(Error::invalid_config(
+                "em_size",
+                "must be positive and finite",
+            ));
+        }
+        if !range.is_finite() || range <= 0.0 {
+            return Err(Error::invalid_config(
+                "range",
+                "must be positive and finite",
+            ));
+        }
+        if glyph_bounds.is_empty() || shape.contours.is_empty() {
+            return Ok(GeneratedGlyph {
+                bitmap: Bitmap::new(0, 0, format),
+                plane_bounds: PlaneBounds::default(),
+            });
+        }
+        if !glyph_bounds.min.x.is_finite()
+            || !glyph_bounds.min.y.is_finite()
+            || !glyph_bounds.max.x.is_finite()
+            || !glyph_bounds.max.y.is_finite()
+        {
+            return Err(Error::invalid_config("glyph_bounds", "must be finite"));
+        }
+
+        let (width, height, plane_bounds, transform) =
+            compute_glyph_layout(glyph_bounds, em_size, range);
+
+        let mut bitmap = Bitmap::try_new(width, height, format)?;
+        self.prepare_and_rasterize(
+            shape,
+            &mut bitmap,
+            DEFAULT_ANGLE_THRESHOLD,
+            &self.error_correction,
+            |_| transform,
+        );
+
+        Ok(GeneratedGlyph {
+            bitmap,
+            plane_bounds,
+        })
+    }
+
+    /// Compute the tight bitmap dimensions `(width, height)` that
+    /// [`generate_glyph`](Self::generate_glyph) would allocate for `glyph_bounds`.
+    #[cfg(feature = "atlas")]
+    pub(crate) fn glyph_bitmap_dimensions(
+        glyph_bounds: Rect,
+        em_size: f32,
+        range: f32,
+    ) -> (u32, u32) {
+        let (width, height, _, _) = compute_glyph_layout(glyph_bounds, em_size, range);
+        (width, height)
+    }
+
+    /// Prepare `shape` (resolve self-intersections and assign edge colors for
+    /// multi-channel formats), compute its transform, and rasterize the distance
+    /// field into `bitmap`.
     fn prepare_and_rasterize(
         &self,
         shape: &mut Shape,
@@ -451,12 +477,6 @@ impl MsdfGenerator {
         error_correction: &ErrorCorrectionConfig,
         make_transform: impl FnOnce(&Shape) -> GlyphTransform,
     ) -> GlyphTransform {
-        // Step 0: Pre-compute and cache winding for all contours.
-        // This is needed for correct signed distance calculation.
-        for contour in &mut shape.contours {
-            contour.winding();
-        }
-
         // Resolve self-intersections to prevent artifacts.
         let forced_corners = planarizer::resolve_intersections(shape);
 
@@ -688,6 +708,56 @@ impl MsdfGenerator {
             (r, g, b)
         }
     }
+}
+
+/// Compute tight bitmap dimensions, em-unit plane bounds, and pixel-to-em transform
+/// for a glyph with non-empty `glyph_bounds`.
+fn compute_glyph_layout(
+    glyph_bounds: Rect,
+    em_size: f32,
+    range: f32,
+) -> (u32, u32, PlaneBounds, GlyphTransform) {
+    // Convert glyph bounds from em units to pixels
+    let pixel_bounds = Rect::new(
+        Point2::new(glyph_bounds.min.x * em_size, glyph_bounds.min.y * em_size),
+        Point2::new(glyph_bounds.max.x * em_size, glyph_bounds.max.y * em_size),
+    );
+
+    // Add SDF range padding to get the bitmap size
+    let padded_bounds = pixel_bounds.expand(range);
+
+    // Compute bitmap dimensions (round up to ensure coverage).
+    // Use a small epsilon to avoid floating-point errors causing spurious rounding up
+    // (e.g., 32.0000001 becoming 33 instead of 32).
+    const EPSILON: f32 = 1e-4;
+    // Glyph bitmap dimensions are small positive values; clamping before
+    // the cast makes it sound for degenerate bounds too.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn to_pixel_dim(value: f32) -> u32 {
+        let rounded = if (value - value.round()).abs() < EPSILON {
+            value.round()
+        } else {
+            value.ceil()
+        };
+        rounded.clamp(1.0, u32::MAX as f32) as u32
+    }
+    let width = to_pixel_dim(padded_bounds.width());
+    let height = to_pixel_dim(padded_bounds.height());
+
+    // plane_bounds must match the ACTUAL bitmap dimensions exactly so
+    // UV-to-screen mapping is exact when rendering.
+    let plane_bounds = PlaneBounds::new(
+        padded_bounds.min.x / em_size,
+        padded_bounds.min.y / em_size,
+        (padded_bounds.min.x + width as f32) / em_size,
+        (padded_bounds.min.y + height as f32) / em_size,
+    );
+
+    // Since padded_bounds.min is the left/bottom of the bitmap in pixel coords,
+    // shape x=0 maps to bitmap x = -padded_bounds.min.x = range - glyph_bounds.min.x * em_size.
+    let transform = GlyphTransform::new(range, em_size, -padded_bounds.min.x, -padded_bounds.min.y);
+
+    (width, height, plane_bounds, transform)
 }
 
 /// Remove false edges the multi-channel encoding introduced between texels.
@@ -970,10 +1040,7 @@ mod tests {
 
     #[test]
     fn test_pruned_distance_matches_unpruned() {
-        let mut shape = make_curvy_ringed_shape();
-        for contour in &mut shape.contours {
-            contour.winding();
-        }
+        let shape = make_curvy_ringed_shape();
         let index = shape.index();
 
         let area = shape.bounds().expand(5.0);

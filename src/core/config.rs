@@ -1,7 +1,6 @@
 //! Configuration for MSDF generation.
 
-use std::f32::consts::PI;
-
+use crate::core::edge_coloring::DEFAULT_ANGLE_THRESHOLD;
 use crate::core::error_correction::ErrorCorrectionConfig;
 use crate::error::{Error, Result};
 
@@ -74,9 +73,6 @@ pub struct MsdfConfig {
     /// single channel and so cannot have them.
     pub error_correction: ErrorCorrectionConfig,
 }
-
-/// Default corner-detection angle threshold (3 degrees, in radians).
-pub(crate) const DEFAULT_ANGLE_THRESHOLD: f32 = 3.0 * PI / 180.0;
 
 impl Default for MsdfConfig {
     fn default() -> Self {

@@ -7,10 +7,8 @@ mod contour;
 mod distance;
 mod point;
 mod rect;
+mod segment;
 mod shape;
-
-// Public module for segment types (users may need to construct shapes)
-pub mod segment;
 
 // Internal module for intersection calculations (used by planarizer)
 pub(crate) mod intersection;
