@@ -33,8 +33,9 @@ use std::fmt;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::TableProvider;
-use skrifa::raw::tables::gpos::{PairPos, PositionSubtables, ValueContext};
+use skrifa::raw::tables::gpos::{ClassValueRecords, PairPos, PositionSubtables};
 use skrifa::raw::tables::kern::SubtableKind;
+use skrifa::raw::tables::layout::{ClassDef, CoverageTable};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::font::FontSource;
@@ -342,21 +343,18 @@ impl<'a> FontFace<'a> {
 
     /// Get kerning from the `GPOS` table only.
     ///
-    /// Handles Format 1 (specific glyph pairs) and Format 2 (class-based pairs)
-    /// pair adjustment subtables, including Extension lookups (type 9).
+    /// Handles Format 1/3 (specific glyph pairs) and Format 2/4 (class-based
+    /// pairs) pair adjustment subtables, including Extension lookups (type 9).
     pub fn gpos_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i16> {
         let gpos = self.font.gpos().ok()?;
         let lookup_list = gpos.lookup_list().ok()?;
-        let context = ValueContext::default();
 
         for lookup in lookup_list.lookups().iter().flatten() {
             let Ok(PositionSubtables::Pair(subtables)) = lookup.subtables() else {
                 continue;
             };
             for subtable in subtables.iter().flatten() {
-                if let Some(value) =
-                    Self::extract_gpos_pair_kerning(&subtable, left, right, &context)
-                {
+                if let Some(value) = Self::extract_gpos_pair_kerning(&subtable, left, right) {
                     return Some(value);
                 }
             }
@@ -370,13 +368,12 @@ impl<'a> FontFace<'a> {
         pair_pos: &PairPos<'_>,
         left: GlyphId,
         right: GlyphId,
-        context: &ValueContext<'_>,
     ) -> Option<i16> {
         match pair_pos {
             PairPos::Format1(subtable) => {
                 let coverage = subtable.coverage().ok()?;
-                let left_idx = coverage.get(left)?;
-                let pair_set = subtable.pair_sets().get(usize::from(left_idx)).ok()?;
+                let left_idx = usize::try_from(coverage.get(left)?).ok()?;
+                let pair_set = subtable.pair_sets().get(left_idx).ok()?;
                 for record in pair_set.pair_value_records().iter().flatten() {
                     if GlyphId::from(record.second_glyph()) == right {
                         return Some(record.value_record1().x_advance().unwrap_or(0));
@@ -384,15 +381,49 @@ impl<'a> FontFace<'a> {
                 }
                 None
             }
-            PairPos::Format2(subtable) => {
+            PairPos::Format2(subtable) => Self::extract_class_pair_kerning(
+                &subtable.coverage().ok()?,
+                &subtable.class_def1().ok()?,
+                &subtable.class_def2().ok()?,
+                subtable.class_value_records(),
+                left,
+                right,
+            ),
+            PairPos::Format3(subtable) => {
                 let coverage = subtable.coverage().ok()?;
-                coverage.get(left)?;
-                let class1 = subtable.class_def1().ok()?.get(left);
-                let class2 = subtable.class_def2().ok()?.get(right);
-                let [val1, _val2] = subtable.values(class1, class2, context).ok()?;
-                Some(val1.x_advance)
+                let left_idx = usize::try_from(coverage.get(left)?).ok()?;
+                let pair_set = subtable.pair_sets().get(left_idx).ok()?;
+                for record in pair_set.pair_value_records().iter().flatten() {
+                    if GlyphId::from(record.second_glyph()) == right {
+                        return Some(record.value_record1().x_advance().unwrap_or(0));
+                    }
+                }
+                None
             }
+            PairPos::Format4(subtable) => Self::extract_class_pair_kerning(
+                &subtable.coverage().ok()?,
+                &subtable.class_def1().ok()?,
+                &subtable.class_def2().ok()?,
+                subtable.class_value_records(),
+                left,
+                right,
+            ),
         }
+    }
+
+    fn extract_class_pair_kerning(
+        coverage: &CoverageTable<'_>,
+        class_def1: &ClassDef<'_>,
+        class_def2: &ClassDef<'_>,
+        records: ClassValueRecords<'_>,
+        left: GlyphId,
+        right: GlyphId,
+    ) -> Option<i16> {
+        coverage.get(left)?;
+        let class1 = u16::try_from(class_def1.get(left)).ok()?;
+        let class2 = u16::try_from(class_def2.get(right)).ok()?;
+        let [val1, _val2] = records.get(class1, class2)?;
+        Some(val1.x_advance().unwrap_or(0))
     }
 
     /// Extract every pair in the font's `kern` table (Format 0 subtables only).
@@ -524,19 +555,12 @@ impl<'a> FontFace<'a> {
 
         if let Ok(gpos) = self.font.gpos() {
             if let Ok(lookup_list) = gpos.lookup_list() {
-                let context = ValueContext::default();
                 for lookup in lookup_list.lookups().iter().flatten() {
                     let Ok(PositionSubtables::Pair(subtables)) = lookup.subtables() else {
                         continue;
                     };
                     for subtable in subtables.iter().flatten() {
-                        Self::collect_pair_candidates(
-                            &subtable,
-                            &unique,
-                            &wanted,
-                            &context,
-                            &mut candidates,
-                        );
+                        Self::collect_pair_candidates(&subtable, &unique, &wanted, &mut candidates);
                     }
                 }
             }
@@ -551,7 +575,6 @@ impl<'a> FontFace<'a> {
         pair_pos: &PairPos<'_>,
         glyphs: &[GlyphId],
         wanted: &HashSet<GlyphId>,
-        context: &ValueContext<'_>,
         candidates: &mut HashSet<(GlyphId, GlyphId)>,
     ) {
         match pair_pos {
@@ -561,10 +584,11 @@ impl<'a> FontFace<'a> {
                 };
                 let pair_sets = subtable.pair_sets();
                 for &left in glyphs {
-                    let Some(index) = coverage.get(left) else {
+                    let Some(index) = coverage.get(left).and_then(|i| usize::try_from(i).ok())
+                    else {
                         continue;
                     };
-                    let Ok(pair_set) = pair_sets.get(usize::from(index)) else {
+                    let Ok(pair_set) = pair_sets.get(index) else {
                         continue;
                     };
                     for record in pair_set.pair_value_records().iter().flatten() {
@@ -585,32 +609,93 @@ impl<'a> FontFace<'a> {
                 ) else {
                     return;
                 };
-
-                let mut lefts: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
-                for &glyph in glyphs {
-                    if coverage.get(glyph).is_some() {
-                        lefts.entry(class_def1.get(glyph)).or_default().push(glyph);
+                Self::collect_class_pair_candidates(
+                    &coverage,
+                    &class_def1,
+                    &class_def2,
+                    subtable.class_value_records(),
+                    glyphs,
+                    candidates,
+                );
+            }
+            PairPos::Format3(subtable) => {
+                let Ok(coverage) = subtable.coverage() else {
+                    return;
+                };
+                let pair_sets = subtable.pair_sets();
+                for &left in glyphs {
+                    let Some(index) = coverage.get(left).and_then(|i| usize::try_from(i).ok())
+                    else {
+                        continue;
+                    };
+                    let Ok(pair_set) = pair_sets.get(index) else {
+                        continue;
+                    };
+                    for record in pair_set.pair_value_records().iter().flatten() {
+                        let right = GlyphId::from(record.second_glyph());
+                        if wanted.contains(&right)
+                            && record.value_record1().x_advance().unwrap_or(0) != 0
+                        {
+                            candidates.insert((left, right));
+                        }
                     }
                 }
+            }
+            PairPos::Format4(subtable) => {
+                let (Ok(coverage), Ok(class_def1), Ok(class_def2)) = (
+                    subtable.coverage(),
+                    subtable.class_def1(),
+                    subtable.class_def2(),
+                ) else {
+                    return;
+                };
+                Self::collect_class_pair_candidates(
+                    &coverage,
+                    &class_def1,
+                    &class_def2,
+                    subtable.class_value_records(),
+                    glyphs,
+                    candidates,
+                );
+            }
+        }
+    }
 
-                let mut rights: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
-                for &glyph in glyphs {
-                    rights.entry(class_def2.get(glyph)).or_default().push(glyph);
+    fn collect_class_pair_candidates(
+        coverage: &CoverageTable<'_>,
+        class_def1: &ClassDef<'_>,
+        class_def2: &ClassDef<'_>,
+        records: ClassValueRecords<'_>,
+        glyphs: &[GlyphId],
+        candidates: &mut HashSet<(GlyphId, GlyphId)>,
+    ) {
+        let mut lefts: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
+        for &glyph in glyphs {
+            if coverage.get(glyph).is_some() {
+                if let Ok(class1) = u16::try_from(class_def1.get(glyph)) {
+                    lefts.entry(class1).or_default().push(glyph);
                 }
+            }
+        }
 
-                for (&class1, left_glyphs) in &lefts {
-                    for (&class2, right_glyphs) in &rights {
-                        let Ok([val1, _]) = subtable.values(class1, class2, context) else {
-                            continue;
-                        };
-                        if val1.x_advance == 0 {
-                            continue;
-                        }
-                        for &left in left_glyphs {
-                            for &right in right_glyphs {
-                                candidates.insert((left, right));
-                            }
-                        }
+        let mut rights: BTreeMap<u16, Vec<GlyphId>> = BTreeMap::new();
+        for &glyph in glyphs {
+            if let Ok(class2) = u16::try_from(class_def2.get(glyph)) {
+                rights.entry(class2).or_default().push(glyph);
+            }
+        }
+
+        for (&class1, left_glyphs) in &lefts {
+            for (&class2, right_glyphs) in &rights {
+                let Some([val1, _]) = records.get(class1, class2) else {
+                    continue;
+                };
+                if val1.x_advance().unwrap_or(0) == 0 {
+                    continue;
+                }
+                for &left in left_glyphs {
+                    for &right in right_glyphs {
+                        candidates.insert((left, right));
                     }
                 }
             }
@@ -681,9 +766,11 @@ impl FontSource for SkrifaFontSource<'_> {
     }
 
     fn glyph_count(&self) -> u16 {
-        self.font
+        let count = self
+            .font
             .metrics(Size::unscaled(), LocationRef::default())
-            .glyph_count
+            .glyph_count;
+        u16::try_from(count).unwrap_or(u16::MAX)
     }
 
     /// Walks the selected Unicode `cmap` subtable, resolving each codepoint back

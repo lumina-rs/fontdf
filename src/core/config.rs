@@ -41,6 +41,7 @@ impl DistanceFieldFormat {
 
 /// Configuration for MSDF/SDF generation.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MsdfConfig {
     /// Output width in pixels
     pub width: u32,

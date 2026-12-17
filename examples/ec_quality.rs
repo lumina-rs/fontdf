@@ -155,13 +155,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // generate() colours edges in place, so each format needs a
                     // shape of its own.
                     let mut shape = outline.clone();
-                    let config = MsdfConfig {
-                        width: size,
-                        height: size,
-                        range: 4.0,
-                        format,
-                        ..Default::default()
-                    };
+                    let config = MsdfConfig::new(size, size)
+                        .with_range(4.0)
+                        .with_format(format);
 
                     let generated = MsdfGenerator::new().generate(&mut shape, &config);
                     let stats = measure(&shape, &generated.bitmap, &config, &generated);

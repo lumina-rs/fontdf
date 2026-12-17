@@ -51,6 +51,7 @@ pub enum ErrorCorrectionMode {
 
 /// Configuration for error correction.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ErrorCorrectionConfig {
     /// Whether to consult the outline before correcting.
     pub mode: ErrorCorrectionMode,
@@ -67,6 +68,28 @@ impl Default for ErrorCorrectionConfig {
             // ~2.5 quantisation steps of an 8-bit encoding.
             min_deviation: 0.02,
         }
+    }
+}
+
+impl ErrorCorrectionConfig {
+    /// Create a new error correction config with the given mode and default deviation threshold.
+    pub fn new(mode: ErrorCorrectionMode) -> Self {
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+
+    /// Set the error correction mode.
+    pub fn with_mode(mut self, mode: ErrorCorrectionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Set the minimum excursion threshold as a fraction of the distance field range.
+    pub fn with_min_deviation(mut self, min_deviation: f32) -> Self {
+        self.min_deviation = min_deviation;
+        self
     }
 }
 
