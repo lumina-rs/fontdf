@@ -14,6 +14,7 @@ exclude = [
     ".cargo/",
     ".github/",
     "AGENTS.md",
+    "clippy.toml",
     "deny.toml",
     "docs/",
     "scripts/",
@@ -130,10 +131,12 @@ required-features = ["atlas", "skrifa", "image", "json"]
 # `forbid`, not `deny`: no `#[allow]` inside the crate can lift it, and the
 # table covers every target (examples, tests, benches), not just the library.
 unsafe_code = "forbid"
+missing_docs = "warn"
 
 [lints.clippy]
-# Panic-free rule: these are hard errors in library code, not suggestions.
-# Test and doc code opts out locally with #[allow].
+all = { level = "warn", priority = -1 }
+# Panic-free rule: hard errors in library, binary, and examples; tests opt out
+# via clippy.toml.
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
