@@ -42,7 +42,7 @@ jobs:
       # --all-targets so the lints cover tests and examples too, not just the
       # library: without it a `cargo test` build can be full of warnings nobody
       # sees, and the examples drift out of line with the crate's own rules.
-      - run: cargo clippy --all-features --all-targets -- -D warnings
+      - run: cargo lint
       # Check rustdoc under both minimal and full features so broken intra-doc
       # links across feature gates never reach docs.rs.
       - run: cargo doc --no-deps --no-default-features
