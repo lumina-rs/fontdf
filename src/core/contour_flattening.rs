@@ -214,20 +214,21 @@ mod tests {
     use crate::core::planarizer;
     use crate::math::Contour;
 
-    fn make_diamond_contour_cw(cx: f32, cy: f32, r: f32) -> Contour {
+    fn make_square_contour_cw(x: f32, y: f32, size: f32) -> Contour {
         let mut c = Contour::new();
-        c.add_line(Point2::new(cx - r, cy), Point2::new(cx, cy + r));
-        c.add_line(Point2::new(cx, cy + r), Point2::new(cx + r, cy));
-        c.add_line(Point2::new(cx + r, cy), Point2::new(cx, cy - r));
-        c.add_line(Point2::new(cx, cy - r), Point2::new(cx - r, cy));
+        c.add_line(Point2::new(x, y), Point2::new(x, y + size));
+        c.add_line(Point2::new(x, y + size), Point2::new(x + size, y + size));
+        c.add_line(Point2::new(x + size, y + size), Point2::new(x + size, y));
+        c.add_line(Point2::new(x + size, y), Point2::new(x, y));
         c
     }
 
     #[test]
     fn coordinate_cross_contour_colors_covers_all_rgb_at_intersections() {
+        // Axis-aligned overlapping squares exercise horizontal/vertical edge crossings.
         let mut shape = Shape::new();
-        shape.add_contour(make_diamond_contour_cw(0.0, 0.0, 10.0));
-        shape.add_contour(make_diamond_contour_cw(8.0, 0.0, 10.0));
+        shape.add_contour(make_square_contour_cw(0.0, 0.0, 10.0));
+        shape.add_contour(make_square_contour_cw(5.0, 2.0, 10.0));
 
         let forced = planarizer::resolve_intersections(&mut shape);
         assert!(!forced.is_empty());

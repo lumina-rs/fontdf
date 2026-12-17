@@ -177,8 +177,9 @@ where
     F1: Fn(f32) -> Point2,
     F2: Fn(f32) -> Point2,
 {
-    // Early out if bounding boxes don't overlap
-    if bounds1.intersection(&bounds2).is_none() {
+    // Early out if bounding boxes don't overlap (closed-interval so flat/axis-aligned
+    // subcurves with zero-width or zero-height boxes are not skipped).
+    if !bounds1.overlaps(&bounds2) {
         return Vec::new();
     }
 
@@ -187,6 +188,24 @@ where
 
     // Base case: curves are small enough or max depth reached
     if (size1 < tolerance && size2 < tolerance) || max_depth == 0 {
+        // If this leaf straddles a shared endpoint of the two full curves,
+        // report the exact endpoint parameters rather than the leaf midpoint so
+        // callers filtering endpoint touches (t ≈ 0 or t ≈ 1) are not fooled by
+        // a subdivision offset near a smooth curve join (e.g. an extremum on 'O').
+        for &t1_end in &[0.0f32, 1.0] {
+            if (t1_end == 0.0 && t1_range.0 != 0.0) || (t1_end == 1.0 && t1_range.1 != 1.0) {
+                continue;
+            }
+            for &t2_end in &[0.0f32, 1.0] {
+                if (t2_end == 0.0 && t2_range.0 != 0.0) || (t2_end == 1.0 && t2_range.1 != 1.0) {
+                    continue;
+                }
+                if (eval1(t1_end) - eval2(t2_end)).length() < tolerance * 2.0 {
+                    return vec![(t1_end, t2_end)];
+                }
+            }
+        }
+
         let t1_mid = (t1_range.0 + t1_range.1) / 2.0;
         let t2_mid = (t2_range.0 + t2_range.1) / 2.0;
         let p1 = eval1(t1_mid);

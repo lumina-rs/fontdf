@@ -130,8 +130,9 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                 let start_e2 = if c1_idx == c2_idx { e1_idx + 1 } else { 0 };
 
                 for (e2_idx, edge2) in contour2.edges.iter().enumerate().skip(start_e2) {
-                    // Bounding box early-out
-                    if edge1.bounds().intersection(&edge2.bounds()).is_none() {
+                    // Bounding box early-out (closed-interval overlap so horizontal
+                    // and vertical segments with zero-area boxes are not skipped)
+                    if !edge1.bounds().overlaps(&edge2.bounds()) {
                         continue;
                     }
 
@@ -181,17 +182,24 @@ pub fn resolve_intersections(shape: &mut Shape) -> ForcedCorners {
                             }
                         }
 
-                        // Curve-Curve: use subdivision method
+                        // Curve-Curve: use subdivision method with scale-relative
+                        // tolerance so em-unit (0..1) and font-unit (0..1000) shapes
+                        // behave identically.
                         _ => {
+                            let b1 = edge1.bounds();
+                            let b2 = edge2.bounds();
+                            let extent =
+                                b1.width().max(b1.height()).max(b2.width()).max(b2.height());
+                            let tolerance = (extent * 1e-4).max(1e-6);
                             let intersections = intersect_curves_subdivision(
                                 &|t| edge1.sample(t),
-                                edge1.bounds(),
+                                b1,
                                 &|t| edge2.sample(t),
-                                edge2.bounds(),
+                                b2,
                                 (0.0, 1.0),
                                 (0.0, 1.0),
-                                0.001, // tolerance
-                                8,     // max depth
+                                tolerance,
+                                8, // max depth
                             );
                             for (t1, t2) in intersections {
                                 add_split_if_valid(&mut splits, c1_idx, e1_idx, t1);
@@ -360,5 +368,31 @@ mod tests {
         assert!(corners.is_forced(1, 2));
         assert!(!corners.is_forced(0, 2));
         assert!(!corners.is_forced(2, 5));
+    }
+
+    #[test]
+    fn test_axis_aligned_crossing_bars_are_split() {
+        // Horizontal bar [0,10]x[4,6] crossing vertical bar [4,6]x[0,10]:
+        // every crossing is horizontal × vertical (zero-area edge bboxes).
+        let mut h = Contour::new();
+        h.add_line(Point2::new(0.0, 4.0), Point2::new(10.0, 4.0));
+        h.add_line(Point2::new(10.0, 4.0), Point2::new(10.0, 6.0));
+        h.add_line(Point2::new(10.0, 6.0), Point2::new(0.0, 6.0));
+        h.add_line(Point2::new(0.0, 6.0), Point2::new(0.0, 4.0));
+
+        let mut v = Contour::new();
+        v.add_line(Point2::new(4.0, 0.0), Point2::new(6.0, 0.0));
+        v.add_line(Point2::new(6.0, 0.0), Point2::new(6.0, 10.0));
+        v.add_line(Point2::new(6.0, 10.0), Point2::new(4.0, 10.0));
+        v.add_line(Point2::new(4.0, 10.0), Point2::new(4.0, 0.0));
+
+        let mut shape = Shape::new();
+        shape.add_contour(h);
+        shape.add_contour(v);
+
+        let forced = resolve_intersections(&mut shape);
+        // 4 intersection points × 2 split edges each = 8 new splits (8 -> 16 edges).
+        assert_eq!(shape.edge_count(), 16);
+        assert_eq!(forced.iter().count(), 8);
     }
 }
