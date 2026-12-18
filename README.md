@@ -288,10 +288,9 @@ fontdf = { version = "0.1", features = ["atlas", "skrifa", "image", "json"] }
 
 # Parallel glyph generation across a rayon thread pool (output is unchanged)
 fontdf = { version = "0.1", features = ["atlas", "skrifa", "rayon"] }
-
-# CLI tool
-fontdf = { version = "0.1", features = ["cli"] }
 ```
+
+Requires **Rust 1.88+** (Edition 2024) and enforces `unsafe_code = "forbid"` across every target.
 
 `rayon` is off by default for the library: a thread pool belongs to the
 application, not to a crate it depends on, and enabling it by default would
