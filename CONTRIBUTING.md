@@ -125,6 +125,10 @@ Changes touching the generator's arithmetic should also survive
 which CI runs (omitting `rayon`, whose `crossbeam-epoch` dependency trips Miri's
 Stacked Borrows and leak checks).
 
+You don't need to edit `CHANGELOG.md` in your PR (concurrent PRs conflict on it);
+summarize any user-visible change in your PR description and a maintainer will update
+`## [Unreleased]` on merge.
+
 ## Reporting Vulnerabilities
 
 If you find a security issue, please report it privately via GitHub Security Advisories
