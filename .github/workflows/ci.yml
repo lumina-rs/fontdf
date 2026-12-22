@@ -5,6 +5,12 @@ on: [push, pull_request]
 env:
   CARGO_TERM_COLOR: always
 
+# Back-to-back pushes cancel the run they superseded so stacked runs don't
+# waste runner time testing superseded commits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -13,6 +19,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Formatting first: it builds nothing and needs no test fonts, so a
+      # misformatted push fails in seconds.
+      - run: cargo fmt --check
       # cache-on-failure: the save step is skipped by default when a job
       # fails, so a run that builds from cold and then trips a lint throws the
       # whole build away and the next push starts cold again. Every job here
@@ -23,9 +32,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      # Formatting first: it builds nothing and needs no test fonts, so a
-      # misformatted push fails in seconds.
-      - run: cargo fmt --check
       # Test fixtures are git-ignored (OFL fonts, ~45 MB); the integration
       # tests include_bytes! them at compile time.
       - name: Cache test fonts
@@ -37,12 +43,11 @@ jobs:
       - name: Download test fonts
         if: steps.font-cache.outputs.cache-hit != 'true'
         run: bash scripts/download-test-fonts.sh
-      - run: cargo check --all-features
-      - run: cargo test --all-features
       # --all-targets so the lints cover tests and examples too, not just the
       # library: without it a `cargo test` build can be full of warnings nobody
       # sees, and the examples drift out of line with the crate's own rules.
       - run: cargo lint
+      - run: cargo test --all-features
       # Check rustdoc under both minimal and full features so broken intra-doc
       # links across feature gates never reach docs.rs.
       - run: cargo doc --no-deps --no-default-features
@@ -93,39 +98,37 @@ jobs:
   # reaching into another (GeneratedAtlas::save needs both `image` and `json`)
   # is invisible to every build that has one feature at a time, and to
   # `--all-features`, which has them all. These are the sets a user picks.
+  #
+  # Kept in one job so the seven small combinations share one `target/` cache
+  # instead of spinning up seven separate runners.
   features:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        features:
-          - "atlas,skrifa"
-          - "atlas,skrifa,image"
-          - "atlas,skrifa,serde"
-          - "atlas,skrifa,json"
-          - "atlas,skrifa,image,json"
-          - "atlas,skrifa,image,json,rayon"
-          - "atlas,swash"
+    env:
+      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo check --no-default-features --features "${{ matrix.features }}"
-      # `cargo check` builds the lib and bins but never examples, so the jobs
-      # that exercise partial builds used to skip the only outside consumer of
-      # this crate's public API. Three examples called `GeneratedAtlas::save`
-      # -- gated on `image` + `serde` -- and nothing caught it, because nothing
-      # compiled them without those features. The examples read their fonts at
-      # runtime, so this needs no fixtures.
-      #
-      # Warnings are errors here: an example that keeps compiling while a
-      # helper goes dead is one whose `required-features` no longer describe
-      # what it uses, and the dead-code warning is the only early signal.
-      - run: cargo check --examples --no-default-features --features "${{ matrix.features }}"
-        env:
-          RUSTFLAGS: "-D warnings"
+      - name: Check feature combinations and examples
+        run: |
+          for features in \
+            "atlas,skrifa" \
+            "atlas,skrifa,image" \
+            "atlas,skrifa,serde" \
+            "atlas,skrifa,json" \
+            "atlas,skrifa,image,json" \
+            "atlas,skrifa,image,json,rayon" \
+            "atlas,swash"
+          do
+            echo "::group::features=${features}"
+            # `--lib --bins --examples` covers the crate and every example in one
+            # pass under `-D warnings` so dead helpers surface when
+            # `required-features` drift without busting the dependency cache.
+            cargo check --lib --bins --examples --no-default-features --features "$features"
+            echo "::endgroup::"
+          done
 
   security:
     runs-on: ubuntu-latest
@@ -147,7 +150,7 @@ jobs:
   # Miri interprets every instruction, so the proptest-heavy integration
   # suite is intractable under it (30+ CPU-minutes without completing).
   # The unit tests with a reduced proptest budget keep the UB-detection
-  # value at CI-viable cost (~3.5 minutes measured).
+  # value at CI-viable cost, sharded across 4 runners via `cargo miri nextest`.
   #
   # Every library feature is enabled except `rayon`: rayon pulls in
   # `crossbeam-epoch` (0.9.21), whose intrusive list container-of cast in
@@ -157,7 +160,12 @@ jobs:
   # Borrows and leak checking active across every library unit test while
   # executing the exact same `fontdf` code sequentially (`unsafe_code = "forbid"`).
   miri:
+    name: Miri (${{ matrix.part }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -165,7 +173,15 @@ jobs:
           components: miri
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: miri
+          save-if: ${{ matrix.part == 1 }}
           cache-on-failure: true
-      - run: cargo miri test --lib --no-default-features --features atlas,skrifa,swash,image,serde,json
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: >-
+          cargo miri nextest run --lib --no-default-features
+          --features atlas,skrifa,swash,image,serde,json
+          --partition count:${{ matrix.part }}/4
         env:
           PROPTEST_CASES: "8"
